@@ -49,11 +49,23 @@ func New(config Config, version string) (*Client, error) {
 	return &Client{
 		endpoint:       endpoint,
 		privateKey:     privateKey,
-		httpClient:     &http.Client{Timeout: 45 * time.Second},
-		transferClient: &http.Client{},
+		httpClient:     &http.Client{Timeout: 45 * time.Second, CheckRedirect: sameOriginRedirect},
+		transferClient: &http.Client{CheckRedirect: sameOriginRedirect},
 		now:            time.Now,
 		userAgent:      "pageup/" + version,
 	}, nil
+}
+
+func sameOriginRedirect(request *http.Request, via []*http.Request) error {
+	origin := via[0].URL
+	if request.URL.User != nil || !strings.EqualFold(request.URL.Scheme, origin.Scheme) ||
+		!strings.EqualFold(request.URL.Host, origin.Host) {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func (client *Client) Upload(ctx context.Context, html []byte) (api.UploadResponse, error) {
