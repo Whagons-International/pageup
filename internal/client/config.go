@@ -14,7 +14,7 @@ import (
 	"github.com/desarso/pageup/internal/protocol"
 )
 
-const DefaultEndpoint = "https://pageup.whagons.com"
+const DefaultEndpoint = WhagonsEndpoint
 
 type Config struct {
 	Version    int    `json:"version"`
@@ -28,11 +28,7 @@ func DefaultConfigPath() (string, error) {
 	if path := strings.TrimSpace(os.Getenv("PAGEUP_CONFIG")); path != "" {
 		return path, nil
 	}
-	directory, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(directory, "pageup", "config.json"), nil
+	return userConfigPath("pageup", "config.json")
 }
 
 func GenerateConfig(endpoint, name string) (Config, error) {
@@ -61,12 +57,16 @@ func LoadConfig(path string) (Config, error) {
 			return Config{}, err
 		}
 	}
+	return loadConfig(path, true)
+}
+
+func loadConfig(path string, useEnvironment bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if useEnvironment && errors.Is(err, os.ErrNotExist) {
 			privateKeyValue := strings.TrimSpace(os.Getenv("PAGEUP_PRIVATE_KEY"))
 			if privateKeyValue == "" {
-				return Config{}, fmt.Errorf("no pageup credentials at %s; run 'pageup-whagons auth login'", path)
+				return Config{}, fmt.Errorf("no pageup credentials at %s; run 'pageup-whagons auth login': %w", path, os.ErrNotExist)
 			}
 			privateKey, decodeErr := protocol.DecodePrivateKey(privateKeyValue)
 			if decodeErr != nil {
@@ -94,10 +94,10 @@ func LoadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
 	}
-	if endpoint := strings.TrimSpace(os.Getenv("PAGEUP_ENDPOINT")); endpoint != "" {
+	if endpoint := strings.TrimSpace(os.Getenv("PAGEUP_ENDPOINT")); useEnvironment && endpoint != "" {
 		config.Endpoint = endpoint
 	}
-	if privateKey := strings.TrimSpace(os.Getenv("PAGEUP_PRIVATE_KEY")); privateKey != "" {
+	if privateKey := strings.TrimSpace(os.Getenv("PAGEUP_PRIVATE_KEY")); useEnvironment && privateKey != "" {
 		config.PrivateKey = privateKey
 		decoded, decodeErr := protocol.DecodePrivateKey(privateKey)
 		if decodeErr != nil {

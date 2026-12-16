@@ -1,4 +1,5 @@
 VERSION ?= dev
+CLI_NAME ?= pageup
 GOFLAGS ?=
 
 .PHONY: all build test test-race vet check install docker clean
@@ -23,7 +24,7 @@ check: test test-race vet
 
 install: build
 	mkdir -p $(HOME)/.local/bin
-	install -m 0755 bin/pageup $(HOME)/.local/bin/pageup
+	install -m 0755 bin/pageup $(HOME)/.local/bin/$(CLI_NAME)
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t pageup:$(VERSION) .
