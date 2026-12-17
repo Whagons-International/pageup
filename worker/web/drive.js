@@ -42,7 +42,6 @@ let data,
   sort = "updated",
   asc = false,
   filter = "",
-  layout = localStorage.pageupLayout || "list",
   page = 0,
   expanded = false,
   visible = [],
@@ -182,6 +181,7 @@ function signedOut() {
   $("#app").hidden = true;
   $("#signin").hidden = false;
   $("#loading").hidden = true;
+  previews.disconnect();
   $("#content").replaceChildren();
   $("#folder-section").replaceChildren();
   $("#folders").replaceChildren();
@@ -268,7 +268,12 @@ function compare(a, b) {
         : byName.compare(a.name, b.name);
   return (asc ? 1 : -1) * (value || a.id.localeCompare(b.id));
 }
+function layoutKey() {
+  return view === "sites" ? "pageupSitesLayout" : "pageupLayout";
+}
 function render() {
+  const gallery = view === "sites";
+  const layout = localStorage[layoutKey()] || (gallery ? "grid" : "list");
   if (!data) return;
   if (
     (folder &&
@@ -414,11 +419,14 @@ function render() {
       ?.insertAdjacentHTML("afterbegin", organize);
   }
   tools.dataset.types = types.join(",");
-  $("#content").className = layout === "grid" && visible.length ? "tiles" : "";
+  previews.disconnect();
+  $("#content").className = layout === "grid" && visible.length
+    ? (gallery ? "tiles site-gallery" : "tiles") : "";
   $("#content").innerHTML = visible.length
     ? (layout === "list" ? listHeader() : "") +
       visible.map((i) => (layout === "list" ? row(i) : tile(i))).join("")
     : empty(q, dir.length);
+  $$(".page-shot").forEach((el) => previews.observe(el));
   const allBox = $('[data-action="select-all"]');
   if (allBox) {
     allBox.checked = visible.every((i) => selected.has(i.id));
@@ -504,13 +512,45 @@ function label(i, grid = false) {
         : "";
   return `<button data-action="${i.trashed ? "restore" : "open"}" class="open" title="${esc(i.name)}"><strong class="cut">${esc(i.name)}</strong>${info ? `<small class="cut">${esc(info)}</small>` : ""}</button>`;
 }
+// Mount only pages close to the viewport. A long gallery must not keep
+// dozens of live documents around as the user scrolls.
+const previews = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!target.isConnected) continue;
+    if (!isIntersecting) {
+      target.replaceChildren();
+      continue;
+    }
+    if (target.firstChild) continue;
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "");
+    frame.tabIndex = -1;
+    frame.title = "Page preview";
+    frame.src = target.dataset.src;
+    target.append(frame);
+  }
+}, { rootMargin: "240px 0px" });
+const pageShot = (i) =>
+  `<span class="page-shot" aria-hidden="true" inert data-src="${content(i)}"></span>`;
 function row(i) {
-  return `<article data-id="${i.id}" class="row ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed}"><div class="label">${check(i)}${thumb(i)}${label(i)}</div>${i.trashed ? access(i) : `<button data-action="share" title="Manage sharing" class="access-button">${access(i)}</button>`}<span class="date-cell muted" title="${new Date(i.updated).toLocaleString()}">${date(i.updated)}</span><span class="size-cell muted">${size(i.size)}</span><span class="row-end">${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}</span></article>`;
+  return `<article data-id="${i.id}" class="row ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed}"><div class="label">${check(i)}${view === "sites" && isSite(i) ? pageShot(i) : thumb(i)}${label(i)}</div>${i.trashed ? access(i) : `<button data-action="share" title="Manage sharing" class="access-button">${access(i)}</button>`}<span class="date-cell muted" title="${new Date(i.updated).toLocaleString()}">${date(i.updated)}</span><span class="size-cell muted">${size(i.size)}</span><span class="row-end">${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}</span></article>`;
 }
 function tile(i, quick = false) {
+  if (view === "sites" && isSite(i)) {
+    const subtitle = i.alias ? i.alias + "." + data.domain : i.shared ? "Anyone with link" : "Private";
+    return `<article class="tile site-card ${selected.has(i.id) ? "picked" : ""}" draggable="true" data-id="${i.id}">
+      ${pageShot(i)}
+      <div class="label">${check(i)}
+        <button class="open" data-action="open" title="${esc(i.name)}">
+          <strong>${esc(i.name)}</strong>
+          <small class="cut">${esc(subtitle)} · ${date(i.updated)}</small>
+        </button>
+        ${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}
+      </div></article>`;
+  }
   const art =
     !i.trashed && isSite(i)
-      ? `<iframe sandbox loading="lazy" tabindex="-1" title="Page preview" src="${content(i)}"></iframe>`
+      ? pageShot(i)
       : thumbnail(i)
         ? `<img loading="lazy" src="${content(i)}" alt="">`
         : thumb(i);
@@ -1262,7 +1302,7 @@ async function action(a, el) {
     page = 0;
     selected.clear();
   }
-  if (a === "list" || a === "grid") localStorage.pageupLayout = layout = a;
+  if (a === "list" || a === "grid") localStorage[layoutKey()] = a;
   if (a === "clear") {
     search.value = "";
     page = 0;

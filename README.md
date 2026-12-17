@@ -7,6 +7,7 @@ The Whagons Cloudflare Worker serves the library and public links on separate or
 ## Use the drive
 
 - Sign in with your approved Google account. Choose **Save a passkey** for future sign-ins or manage passkeys from the account menu.
+- **Sites** opens as a gallery. Click a thumbnail for a larger static preview. Switch to list view for compact thumbnails. Drive remembers this choice separately for Sites. Previews block scripts and external resources.
 - Drop files or a folder into the drive, or choose **Upload**. HTML opens as a page by default. Choose **Store as ordinary files** to keep the original HTML as a download. Choose **Multi-page site** for a ZIP of HTML files with a root `index.html`.
 - Press **/** to search across folders by title, name, UUID, alias or Pageup URL. Select **Sites**, **Shared links** or **Starred** to narrow the library. List and grid views, sorting and type filters work inside folders.
 - Drag items into a folder or select several files and choose **Move**. Renaming changes the display name in the library. Moving and renaming leave published URLs intact.

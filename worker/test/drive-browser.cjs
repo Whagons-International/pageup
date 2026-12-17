@@ -152,7 +152,9 @@ const { chromium } = require("playwright"),
         kind === "html"
           ? "<title>" +
               name.slice(0, -5) +
-              "</title><style>body{margin:0;padding:100px;background:#ffbc87;color:#493110;font:48px system-ui}</style><h1>" +
+              "</title><style>body{margin:0;padding:100px;background:" +
+              (name.startsWith("Lake") ? "#173653;color:white" : "#ffbc87;color:#493110") +
+              ";font:48px system-ui}</style><h1>" +
               name.slice(0, -5) +
               "</h1>"
           : "Hello world\n".repeat(5000),
@@ -176,6 +178,32 @@ const { chromium } = require("playwright"),
     await page.locator(".row").first().waitFor();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
     await snap("dark");
+    await page.goto(base + "/#sites");
+    const ready = (selector) =>
+      page.frameLocator(selector).first().locator("h1").waitFor();
+    const gallery = ".site-gallery .page-shot iframe";
+    await ready(gallery);
+    assert.equal(await page.locator(gallery).count(), 2);
+    assert.equal(await page.locator(gallery).first().getAttribute("sandbox"), "");
+    await snap("sites");
+    await page.locator(".site-card").first().click({ position: { x: 100, y: 70 } });
+    await ready("dialog iframe");
+    await b("Close").click();
+    await b("List view").click();
+    await page.reload();
+    await ready(".row .page-shot iframe");
+    await snap("sites-list");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(".row .open small").filter({ hasText: "Shared" }).first().waitFor();
+    await ready(".row .page-shot iframe");
+    await snap("sites-list-phone");
+    await b("Grid view").click();
+    await ready(gallery);
+    await snap("sites-phone");
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.goto(base + "/");
+    await page.locator(".row").first().waitFor();
     await b("Appearance").click();
     await b("Use system theme").click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), null);
@@ -362,6 +390,18 @@ const { chromium } = require("playwright"),
         "4000-item library, old URL search, pagination and account switch OK",
       );
     }
+    for (let n = 0; n < 24; n++) {
+      await api("/api/upload?kind=html&name=site-" + n + ".html", "<h1>Example " + n + "</h1>");
+    }
+    await page.goto(base + "/#sites");
+    await page.reload();
+    const cards = page.locator(".site-card");
+    await cards.first().locator("iframe").waitFor();
+    assert(await cards.count() >= 24);
+    assert.equal(await cards.last().locator("iframe").count(), 0);
+    await cards.last().scrollIntoViewIfNeeded();
+    await cards.last().locator("iframe").waitFor();
+    await cards.first().locator("iframe").waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
     console.log(
       "layout, upload, share, unshare, alias, search, preview, move, trash and restore OK",
