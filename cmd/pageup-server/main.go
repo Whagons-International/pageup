@@ -45,6 +45,17 @@ func main() {
 		}
 		fileChunkBytes = parsed
 	}
+	if len(os.Args) > 1 {
+		if os.Args[1] != "index" {
+			logger.Error("unknown command")
+			os.Exit(1)
+		}
+		if err := pageupserver.Index(envOr("PAGEUP_DATA_DIR", "/data"), os.Stdin, maxPageBytes); err != nil {
+			logger.Error("index failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	service, err := pageupserver.New(pageupserver.Config{
 		DataDir:        envOr("PAGEUP_DATA_DIR", "/data"),
 		PublicURL:      os.Getenv("PAGEUP_PUBLIC_URL"),

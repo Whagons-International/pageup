@@ -52,6 +52,7 @@ type FileResponse struct {
 }
 
 type Key struct {
+	Account   string    `json:"account,omitempty"`
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	PublicKey string    `json:"public_key,omitempty"`

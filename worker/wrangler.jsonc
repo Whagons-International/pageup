@@ -1,0 +1,66 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pageup",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none",
+    "not_found_handling": "none",
+  },
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "whagons-pageup",
+    },
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pageup-drive",
+      "database_id": "b4f1a706-46ef-4810-b2d7-52b21344ddba",
+    },
+  ],
+  "vars": {
+    "DRIVE_URL": "https://drive.whagons.com",
+    "PUBLIC_URL": "https://pageup.whagons.com",
+    "SITE_DOMAIN": "pageup.whagons.com",
+  },
+  "routes": [
+    {
+      "pattern": "drive.whagons.com",
+      "custom_domain": true,
+      "zone_name": "whagons.com",
+    },
+    {
+      "pattern": "pageup.whagons.com",
+      "custom_domain": true,
+      "zone_name": "whagons.com",
+    },
+    {
+      "pattern": "demo.pageup.whagons.com",
+      "custom_domain": true,
+      "zone_name": "whagons.com",
+    },
+    {
+      "pattern": "guide.pageup.whagons.com",
+      "custom_domain": true,
+      "zone_name": "whagons.com",
+    },
+    {
+      "pattern": "lab.pageup.whagons.com",
+      "custom_domain": true,
+      "zone_name": "whagons.com",
+    },
+    {
+      "pattern": "reports.pageup.whagons.com",
+      "custom_domain": true,
+      "zone_name": "whagons.com",
+    },
+  ],
+}

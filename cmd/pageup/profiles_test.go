@@ -56,7 +56,8 @@ func TestPublishingProfiles(t *testing.T) {
 	assertSelection("pageup-whagons.exe", "", whagons.KeyID)
 	assertSelection("pageup-whagons", "", personal.KeyID, "--profile", "personal")
 	assertSelection("pageup", "", whagons.KeyID, "--profile=whagons")
-	assertSelection("pageup", whagonsURL, whagons.KeyID)
+	assertSelection("pageup", whagonsURL, personal.KeyID)
+	assertSelection("pageup-whagons", client.PersonalEndpoint+"/"+pageID, whagons.KeyID)
 
 	if err := client.SetDefaultProfile("whagons"); err != nil {
 		t.Fatal(err)
@@ -73,7 +74,7 @@ func TestPublishingProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := command.runUpdate([]string{whagonsURL, "unused.html"}); err == nil || !strings.Contains(err.Error(), "must belong to") {
+	if err := command.runUpdate([]string{"https://other.example/" + pageID, "unused.html"}); err == nil || !strings.Contains(err.Error(), "must belong to") {
 		t.Fatal("expected update to reject a conflicting target before sending a request")
 	}
 	if _, _, err := parseInvocation("pageup", []string{"--profile=unknown"}); err == nil {

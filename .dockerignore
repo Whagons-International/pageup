@@ -5,3 +5,5 @@ bin
 *.out
 *.test
 .DS_Store
+worker
+__pycache__

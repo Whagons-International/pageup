@@ -25,6 +25,7 @@ import (
 )
 
 type testEnvironment struct {
+	service    *Server
 	server     *httptest.Server
 	privateKey ed25519.PrivateKey
 	config     pageclient.Config
@@ -75,7 +76,7 @@ func newTestEnvironmentWithConfig(t *testing.T, config Config) testEnvironment {
 		PrivateKey: protocol.EncodePrivateKey(privateKey),
 		Name:       "test admin",
 	}
-	return testEnvironment{server: httpServer, privateKey: privateKey, config: clientConfig, dataDir: dataDir, now: now}
+	return testEnvironment{service: service, server: httpServer, privateKey: privateKey, config: clientConfig, dataDir: dataDir, now: now}
 }
 
 type fakeDeveloperAuthorizer struct {
