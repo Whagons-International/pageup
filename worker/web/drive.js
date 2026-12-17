@@ -111,6 +111,8 @@ function type(i) {
 }
 const media = (i) => /^image\/(png|jpg|jpeg|gif|avif|webp|bmp)$/.test(i.type);
 const content = (i) => "/content/" + i.id + "?v=" + i.revision;
+const thumbURL = (i) => "/thumb/" + i.id + "?v=" + i.revision;
+const failedThumbs = new Set();
 const link = (i) =>
   i.alias ? "https://" + i.alias + "." + data.domain + "/" : i.url;
 const current = () => items.get(folder);
@@ -176,6 +178,7 @@ function signedOut() {
   items.clear();
   grouped.clear();
   selected.clear();
+  failedThumbs.clear();
   modal.close();
   menu.hidePopover();
   $("#app").hidden = true;
@@ -271,10 +274,56 @@ function compare(a, b) {
 function layoutKey() {
   return view === "sites" ? "pageupSitesLayout" : "pageupLayout";
 }
+const gridColumns = () => (mobile.matches ? 2 : innerWidth <= 1160 ? 3 : 4);
+let lastColumns = gridColumns();
+function renderTools(docs, results, dir, types, layout, q, showLatest) {
+  const tools = $("#tools");
+  tools.classList.toggle("selected", !!selected.size);
+  tools.hidden = !docs.length;
+  tools.innerHTML = selected.size
+    ? `<div class="control">${tool("unselect", "x", "Clear selection")}<b>${selected.size} selected</b></div><div class="control">${view === "trash" ? act("restore", "undo-2", "Restore") : tool("move", "folder-input", "Move") + tool("star", "star", "Star or unstar") + tool("trash", "trash-2", "Move to trash")}</div>`
+    : `<h2>${showLatest ? "Recent files" : view === "recent" ? "Latest updates" : view === "sites" ? "Pages and sites" : "Files"} <span class="counter">${results.length}</span></h2><div class="control"><button class="plain ${filter ? "active" : ""}" aria-label="Filter by type" data-action="filter">${icon("list-filter")}<span>${filter || "Type"}</span>${icon("chevron-down")}</button><button class="plain" aria-label="Sort files" data-action="sort">${icon("arrow-down-up")}<span>${{ updated: "Modified", name: "Name", size: "Size" }[sort]}</span></button><div class="segment">${tool("list", "list", "List view", layout === "list" ? "chosen" : "")}${tool("grid", "layout-grid", "Grid view", layout === "grid" ? "chosen" : "")}</div></div>`;
+  // Offer cleanup only for loose, top-level files. A manually filed item stays put.
+  if (
+    data.suggestLimit &&
+    !q &&
+    view === "home" &&
+    !folder &&
+    !showLatest &&
+    dir.some((d) => d.name !== "Archive") &&
+    visible.length
+  ) {
+    const organize =
+      selected.size || mobile.matches
+        ? tool("organize", "folder-tree", "Organize with Jev")
+        : `<button class="plain" title="Organize with Jev" aria-label="Organize with Jev" data-action="organize">${icon("folder-tree")}<span>Organize</span></button>`;
+    tools
+      .querySelector(".control:last-child")
+      ?.insertAdjacentHTML("afterbegin", organize);
+  }
+  tools.dataset.types = types.join(",");
+}
+let lastToolsState = null;
+function syncSelection() {
+  for (const el of $$("#content [data-id]")) {
+    const picked = selected.has(el.dataset.id);
+    el.classList.toggle("picked", picked);
+    const box = el.querySelector('input[data-action="select"]');
+    if (box) box.checked = picked;
+  }
+  const allBox = $('[data-action="select-all"]');
+  if (allBox) {
+    allBox.checked = visible.length > 0 && visible.every((i) => selected.has(i.id));
+    allBox.indeterminate =
+      !allBox.checked && visible.some((i) => selected.has(i.id));
+  }
+  if (lastToolsState) renderTools(...lastToolsState);
+}
 function render() {
   const gallery = view === "sites";
   const layout = localStorage[layoutKey()] || (gallery ? "grid" : "list");
   if (!data) return;
+  lastColumns = gridColumns();
   if (
     (folder &&
       (!current() || current().trashed || current().kind !== "folder")) ||
@@ -364,7 +413,7 @@ function render() {
       ? `<div class="crumbs"><a href="#home" data-folder="">My drive</a>${parents.map((i) => icon("chevron-right") + `<a href="#${i.id}" data-folder="${i.id}">${esc(i.name)}</a>`).join("")}${icon("chevron-right")}</div>`
       : "") + `<h1>${esc(title)}</h1>`;
   $(".actions").hidden = !!q || view === "trash";
-  const columns = mobile.matches ? 2 : innerWidth <= 1160 ? 3 : 4;
+  const columns = lastColumns;
   const cap = mobile.matches ? 4 : columns * 2;
   $("#folder-section").innerHTML = dir.length
     ? `<div class="section-head"><h2>Folders <span class="counter">${dir.length}</span></h2>${dir.length > cap ? `<button class="text" data-action="expand">${expanded ? "Show less" : "View all"}</button>` : ""}</div><div class="folder-grid">${dir
@@ -394,31 +443,8 @@ function render() {
   const pages = Math.max(1, Math.ceil(results.length / perPage));
   page = Math.min(page, pages - 1);
   visible = results.slice(page * perPage, (page + 1) * perPage);
-  const tools = $("#tools");
-  tools.classList.toggle("selected", !!selected.size);
-  tools.hidden = !docs.length;
-  tools.innerHTML = selected.size
-    ? `<div class="control">${tool("unselect", "x", "Clear selection")}<b>${selected.size} selected</b></div><div class="control">${view === "trash" ? act("restore", "undo-2", "Restore") : tool("move", "folder-input", "Move") + tool("star", "star", "Star or unstar") + tool("trash", "trash-2", "Move to trash")}</div>`
-    : `<h2>${showLatest ? "Recent files" : view === "recent" ? "Latest updates" : view === "sites" ? "Pages and sites" : "Files"} <span class="counter">${results.length}</span></h2><div class="control"><button class="plain ${filter ? "active" : ""}" aria-label="Filter by type" data-action="filter">${icon("list-filter")}<span>${filter || "Type"}</span>${icon("chevron-down")}</button><button class="plain" aria-label="Sort files" data-action="sort">${icon("arrow-down-up")}<span>${{ updated: "Modified", name: "Name", size: "Size" }[sort]}</span></button><div class="segment">${tool("list", "list", "List view", layout === "list" ? "chosen" : "")}${tool("grid", "layout-grid", "Grid view", layout === "grid" ? "chosen" : "")}</div></div>`;
-  // Offer cleanup only for loose, top-level files. A manually filed item stays put.
-  if (
-    data.suggestLimit &&
-    !q &&
-    view === "home" &&
-    !folder &&
-    !showLatest &&
-    dir.some((d) => d.name !== "Archive") &&
-    visible.length
-  ) {
-    const organize =
-      selected.size || mobile.matches
-        ? tool("organize", "folder-tree", "Organize with Jev")
-        : `<button class="plain" title="Organize with Jev" aria-label="Organize with Jev" data-action="organize">${icon("folder-tree")}<span>Organize</span></button>`;
-    tools
-      .querySelector(".control:last-child")
-      ?.insertAdjacentHTML("afterbegin", organize);
-  }
-  tools.dataset.types = types.join(",");
+  lastToolsState = [docs, results, dir, types, layout, q, showLatest];
+  renderTools(...lastToolsState);
   previews.disconnect();
   $("#content").className = layout === "grid" && visible.length
     ? (gallery ? "tiles site-gallery" : "tiles") : "";
@@ -426,7 +452,7 @@ function render() {
     ? (layout === "list" ? listHeader() : "") +
       visible.map((i) => (layout === "list" ? row(i) : tile(i))).join("")
     : empty(q, dir.length);
-  $$(".page-shot").forEach((el) => previews.observe(el));
+  $$(".page-shot:not(:has(img))").forEach((el) => previews.observe(el));
   const allBox = $('[data-action="select-all"]');
   if (allBox) {
     allBox.checked = visible.every((i) => selected.has(i.id));
@@ -485,9 +511,12 @@ function listHeader() {
 }
 const check = (i) =>
   `<input type="checkbox" class="box" aria-label="Select ${esc(i.name)}" data-action="select" ${selected.has(i.id) ? "checked" : ""}>`;
-const thumbnail = (i) => media(i) && !i.trashed && i.size <= 4 * 1024 * 1024;
-const thumb = (i) =>
-  `<span class="thumb" style="--tone:${type(i)[2]}">${thumbnail(i) ? `<img loading="lazy" src="${content(i)}" alt="">` : icon(type(i)[1])}</span>`;
+const thumbnail = (i) => !i.trashed && (media(i) || !!i.thumb);
+const thumb = (i, iconOnly = false) => {
+  const src = thumbURL(i);
+  const showImage = !iconOnly && thumbnail(i) && !failedThumbs.has(src);
+  return `<span class="thumb" style="--tone:${type(i)[2]}">${showImage ? `<img loading="lazy" decoding="async" src="${src}" alt="">` : icon(type(i)[1])}</span>`;
+};
 const star = (i) =>
   i.trashed
     ? tool("restore", "undo-2", "Restore")
@@ -512,13 +541,13 @@ function label(i, grid = false) {
         : "";
   return `<button data-action="${i.trashed ? "restore" : "open"}" class="open" title="${esc(i.name)}"><strong class="cut">${esc(i.name)}</strong>${info ? `<small class="cut">${esc(info)}</small>` : ""}</button>`;
 }
-// Mount only pages close to the viewport. A long gallery must not keep
-// dozens of live documents around as the user scrolls.
+// Mount fallback iframes only close to the viewport when a site thumbnail
+// is unavailable. Cached WebP thumbnails render directly as lightweight images.
 const previews = new IntersectionObserver((entries) => {
   for (const { target, isIntersecting } of entries) {
     if (!target.isConnected) continue;
     if (!isIntersecting) {
-      target.replaceChildren();
+      if (target.firstElementChild?.tagName === "IFRAME") target.replaceChildren();
       continue;
     }
     if (target.firstChild) continue;
@@ -530,8 +559,40 @@ const previews = new IntersectionObserver((entries) => {
     target.append(frame);
   }
 }, { rootMargin: "240px 0px" });
-const pageShot = (i) =>
-  `<span class="page-shot" aria-hidden="true" inert data-src="${content(i)}"></span>`;
+const pageShot = (i) => {
+  const shot = thumbURL(i);
+  const useImg = (i.thumb || data.siteThumbs) && !failedThumbs.has(shot);
+  const img = useImg
+    ? `<img loading="lazy" decoding="async" src="${shot}" alt="">`
+    : "";
+  return `<span class="page-shot" aria-hidden="true" inert data-src="${content(i)}" data-thumb="${shot}">${img}</span>`;
+};
+document.addEventListener(
+  "error",
+  (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    const shot = img.closest(".page-shot");
+    if (shot) {
+      if (shot.dataset.thumb) failedThumbs.add(shot.dataset.thumb);
+      img.remove();
+      previews.observe(shot);
+      return;
+    }
+    const wrap = img.closest(".thumb, .visual");
+    const card = img.closest("[data-id]");
+    const item = card && items.get(card.dataset.id);
+    if (wrap && item) {
+      failedThumbs.add(thumbURL(item));
+      if (wrap.classList.contains("thumb")) {
+        wrap.innerHTML = icon(type(item)[1]);
+      } else {
+        wrap.innerHTML = thumb(item, true);
+      }
+    }
+  },
+  true,
+);
 function row(i) {
   return `<article data-id="${i.id}" class="row ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed}"><div class="label">${check(i)}${view === "sites" && isSite(i) ? pageShot(i) : thumb(i)}${label(i)}</div>${i.trashed ? access(i) : `<button data-action="share" title="Manage sharing" class="access-button">${access(i)}</button>`}<span class="date-cell muted" title="${new Date(i.updated).toLocaleString()}">${date(i.updated)}</span><span class="size-cell muted">${size(i.size)}</span><span class="row-end">${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}</span></article>`;
 }
@@ -548,13 +609,17 @@ function tile(i, quick = false) {
         ${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}
       </div></article>`;
   }
+  const hasVisualThumb = thumbnail(i) && !failedThumbs.has(thumbURL(i));
   const art =
     !i.trashed && isSite(i)
       ? pageShot(i)
-      : thumbnail(i)
-        ? `<img loading="lazy" src="${content(i)}" alt="">`
-        : thumb(i);
-  return `<article class="tile ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed}" data-id="${i.id}"><div class="visual" style="--tone:${type(i)[2]}">${art}</div>${quick ? "" : check(i)}${tool("more", "ellipsis", "More options for " + i.name)}<div class="label">${thumb(i)}${label(i, true)}${star(i)}</div></article>`;
+      : hasVisualThumb
+        ? `<img loading="lazy" decoding="async" src="${thumbURL(i)}" alt="">` +
+          (i.type?.startsWith("video/")
+            ? `<span class="play-badge" aria-hidden="true">${icon("video")}</span>`
+            : "")
+        : thumb(i, true);
+  return `<article class="tile ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed}" data-id="${i.id}"><div class="visual" style="--tone:${type(i)[2]}">${art}</div>${quick ? "" : check(i)}${tool("more", "ellipsis", "More options for " + i.name)}<div class="label">${thumb(i, hasVisualThumb)}${label(i, true)}${star(i)}</div></article>`;
 }
 function popup(target, rows, id = "") {
   menuID = id;
@@ -974,15 +1039,85 @@ function showUpload() {
 let uploadMode = "",
   busy = false,
   failedUploads = [];
+function captureVideoThumb(file) {
+  if (
+    !(
+      file.type?.startsWith("video/") ||
+      /\.(mp4|webm|mov|m4v)$/i.test(file.name)
+    )
+  )
+    return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    let done = false;
+    const finish = (blob = null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+      resolve(blob);
+    };
+    const timer = setTimeout(() => finish(null), 4000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.onerror = () => finish(null);
+    video.onloadedmetadata = () => {
+      const target =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? Math.min(1, video.duration / 4)
+          : 0;
+      try {
+        video.currentTime = target;
+      } catch {
+        finish(null);
+      }
+    };
+    video.onseeked = () => {
+      const vw = video.videoWidth,
+        vh = video.videoHeight;
+      if (!vw || !vh) return finish(null);
+      const w = Math.min(640, vw),
+        h = Math.min(400, Math.round((w * 400) / 640));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const scale = Math.max(w / vw, h / vh);
+      const sw = w / scale,
+        sh = h / scale;
+      canvas
+        .getContext("2d")
+        ?.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, w, h);
+      canvas.toBlob((blob) => finish(blob), "image/webp", 0.75);
+    };
+    video.src = url;
+  });
+}
+async function uploadVideoThumb(itemId, file) {
+  const blob = await captureVideoThumb(file);
+  if (!blob || blob.type !== "image/webp" || blob.size > 256 * 1024) return;
+  await fetch("/api/thumb/" + encodeURIComponent(itemId), {
+    method: "POST",
+    headers: { "Content-Type": "image/webp", "X-Pageup-Drive": "1" },
+    body: blob,
+  }).catch(() => {});
+}
 async function transfer(file, kind, parent, notify) {
-  if (kind !== "file" || !data.partBytes || file.size <= data.partBytes)
-    return streamUpload(
+  if (kind !== "file" || !data.partBytes || file.size <= data.partBytes) {
+    const res = await streamUpload(
       file,
       "/api/upload?" + new URLSearchParams({ name: file.name, kind, parent }),
       notify,
     );
+    if (kind === "file" && res?.id)
+      await uploadVideoThumb("f-" + res.id, file);
+    return res;
+  }
   const partSize = data.partBytes;
-  const { id } = await api("/api/parts/start", {
+  const { id, itemId } = await api("/api/parts/start", {
     name: file.name,
     parent,
     size: file.size,
@@ -1004,6 +1139,7 @@ async function transfer(file, kind, parent, notify) {
       }
     }
     await api("/api/parts/finish?id=" + id, { parts });
+    if (itemId) await uploadVideoThumb(itemId, file);
   } catch (err) {
     await api("/api/parts/abort?id=" + id, {}).catch(() => {});
     throw err;
@@ -1308,11 +1444,18 @@ async function action(a, el) {
     page = 0;
   }
   if (a === "expand") expanded = !expanded;
-  if (a === "unselect") selected.clear();
-  if (a === "select") selected.has(id) ? selected.delete(id) : selected.add(id);
+  if (a === "unselect") {
+    selected.clear();
+    return syncSelection();
+  }
+  if (a === "select") {
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    return syncSelection();
+  }
   if (a === "select-all") {
     const all = visible.every((i) => selected.has(i.id));
     visible.forEach((i) => (all ? selected.delete(i.id) : selected.add(i.id)));
+    return syncSelection();
   }
   if (a === "back" || a === "next") {
     page += a === "next" ? 1 : -1;
@@ -1479,7 +1622,7 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => {
     search.placeholder =
       innerWidth < 380 ? "Search drive" : "Search files and folders";
-    if (!modal.open) render();
+    if (!modal.open && gridColumns() !== lastColumns) render();
   }, 160);
 });
 if (innerWidth < 380) search.placeholder = "Search drive";

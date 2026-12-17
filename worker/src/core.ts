@@ -1,9 +1,12 @@
 import { Buffer } from "node:buffer";
+import type { BrowserWorker } from "@cloudflare/puppeteer";
 
 export interface Env {
   DB: D1Database;
   BUCKET: R2Bucket;
   ASSETS: Fetcher;
+  IMAGES?: ImagesBinding;
+  BROWSER?: BrowserWorker;
   PUBLIC_URL: string;
   DRIVE_URL: string;
   SITE_DOMAIN: string;
@@ -37,6 +40,7 @@ export interface Item {
   trashed: number;
   blob: string;
   sha: string;
+  thumb?: number;
 }
 export const MAX_PAGE = 5 << 20,
   MAX_FILE = 100 << 20;

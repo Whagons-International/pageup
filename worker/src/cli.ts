@@ -15,6 +15,7 @@ import {
   itemURL,
 } from "./core";
 import { entry, store, title } from "./content";
+import { thumbKey, warmThumb } from "./thumbs";
 import { manageKeys, pairing, signed } from "./devices";
 
 function result(
@@ -52,7 +53,12 @@ function canUpdate(i: Item, key: Device) {
     (key.role === "admin" && i.shared)
   );
 }
-export async function cli(r: Request, e: Env, path: string) {
+export async function cli(
+  r: Request,
+  e: Env,
+  path: string,
+  ctx?: ExecutionContext,
+) {
   if (path.startsWith("/api/auth/device/")) return pairing(r, e, path);
   const file = path.startsWith("/api/files/"),
     page = path === "/api/pages" || path.startsWith("/api/pages/");
@@ -112,7 +118,10 @@ export async function cli(r: Request, e: Env, path: string) {
         old.revision,
       ).run();
       check(deleted.meta.changes, 409, "Item changed. Refresh and try again.");
-      await e.BUCKET.delete(old.blob);
+      await Promise.all([
+        e.BUCKET.delete(old.blob),
+        e.BUCKET.delete(thumbKey(old.blob)),
+      ]);
       return result(e, old, false, false, true);
     }
   }
@@ -167,15 +176,12 @@ export async function cli(r: Request, e: Env, path: string) {
     old.kind === i.kind
   )
     return result(e, old, false, false);
-  return result(
+  const saved = await store(
     e,
-    await store(
-      e,
-      i,
-      file ? r.body || new Uint8Array() : body,
-      old || undefined,
-    ),
-    create,
-    !create,
+    i,
+    file ? r.body || new Uint8Array() : body,
+    old || undefined,
   );
+  warmThumb(e, saved, ctx, file ? undefined : body);
+  return result(e, saved, create, !create);
 }

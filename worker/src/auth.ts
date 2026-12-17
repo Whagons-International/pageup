@@ -160,7 +160,10 @@ export async function auth(
       "DELETE FROM tokens WHERE kind='session' AND id=?",
       await digest(readCookie(r, e, "pageup")),
     ).run();
-    return ok(cookie(e, "pageup", "", 0));
+    return ok({
+      ...cookie(e, "pageup", "", 0),
+      "Clear-Site-Data": '"cache"',
+    });
   }
   if (path === "/auth/remove") {
     const u = await session(r, e);

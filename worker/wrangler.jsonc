@@ -26,6 +26,12 @@
       "database_id": "b4f1a706-46ef-4810-b2d7-52b21344ddba",
     },
   ],
+  "images": {
+    "binding": "IMAGES",
+  },
+  "browser": {
+    "binding": "BROWSER",
+  },
   "vars": {
     "DRIVE_URL": "https://drive.whagons.com",
     "PUBLIC_URL": "https://pageup.whagons.com",

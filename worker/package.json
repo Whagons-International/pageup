@@ -11,6 +11,7 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@cloudflare/puppeteer": "^2.0.1",
     "@simplewebauthn/server": "^14.2.1",
     "fflate": "^0.8.4",
     "jose": "^6.3.1",

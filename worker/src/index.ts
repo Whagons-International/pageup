@@ -4,10 +4,16 @@ import { googleIdentity, type VerifyGoogle } from "./auth";
 import { cli } from "./cli";
 import { publicContent } from "./content";
 
-async function route(r: Request, e: Env, url: URL, verify: VerifyGoogle) {
+async function route(
+  r: Request,
+  e: Env,
+  url: URL,
+  verify: VerifyGoogle,
+  ctx?: ExecutionContext,
+) {
   const path = url.pathname,
     read = r.method === "GET" || r.method === "HEAD";
-  if (url.origin === e.DRIVE_URL) return drive(r, e, url, verify);
+  if (url.origin === e.DRIVE_URL) return drive(r, e, url, verify, ctx);
   if (url.origin !== e.PUBLIC_URL) {
     const suffix = "." + e.SITE_DOMAIN;
     check(
@@ -19,7 +25,7 @@ async function route(r: Request, e: Env, url: URL, verify: VerifyGoogle) {
     check(/^[a-z0-9-]{1,63}$/.test(label), 404, "Not found.");
     return publicContent(r, e, label);
   }
-  if (path.startsWith("/api/")) return cli(r, e, path);
+  if (path.startsWith("/api/")) return cli(r, e, path, ctx);
   check(read, 405, "Method not allowed.");
   if (path === "/health") return json({ status: "ok", version: "worker-v1" });
   if (path === "/") return redirect(e.DRIVE_URL + "/");
@@ -71,11 +77,13 @@ export async function handle(
   r: Request,
   e: Env,
   verify: VerifyGoogle = googleIdentity,
+  ctx?: ExecutionContext,
 ) {
   const url = new URL(r.url);
-  const raw = await route(r, e, url, verify).catch(failure);
+  const raw = await route(r, e, url, verify, ctx).catch(failure);
   const h = new Headers(raw.headers);
-  h.set("Cache-Control", "private, no-store, no-transform");
+  if (!h.has("Cache-Control"))
+    h.set("Cache-Control", "private, no-store, no-transform");
   h.set("X-Robots-Tag", "noindex, nofollow, noarchive");
   h.set("X-Content-Type-Options", "nosniff");
   h.set("Referrer-Policy", "no-referrer");
@@ -91,7 +99,7 @@ export async function handle(
   });
 }
 export default {
-  fetch(r: Request, e: Env) {
-    return handle(r, e);
+  fetch(r: Request, e: Env, ctx: ExecutionContext) {
+    return handle(r, e, googleIdentity, ctx);
   },
 } satisfies ExportedHandler<Env>;

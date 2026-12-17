@@ -402,6 +402,57 @@ const { chromium } = require("playwright"),
     await cards.last().scrollIntoViewIfNeeded();
     await cards.last().locator("iframe").waitFor();
     await cards.first().locator("iframe").waitFor({ state: "detached" });
+
+    // Seed WebP thumbnails for a site and a video, and verify cached <img>
+    // thumbnails never reload when scrolling down and back up or selecting.
+    const webpBase64 = "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+    const uploadThumb = async (id) =>
+      page.evaluate(
+        async ({ id, b64 }) => {
+          const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          const r = await fetch("/api/thumb/" + id, {
+            method: "POST",
+            headers: { "Content-Type": "image/webp", "X-Pageup-Drive": "1" },
+            body: bin,
+          });
+          if (!r.ok) throw Error("thumb " + r.status);
+        },
+        { id, b64: webpBase64 },
+      );
+    const thumbSite = await api(
+      "/api/upload?kind=html&name=cached-site.html",
+      "<h1>Cached Site</h1>",
+    );
+    const thumbSiteId = "p-" + thumbSite.id;
+    await uploadThumb(thumbSiteId);
+    const thumbVid = await api(
+      "/api/upload?kind=file&name=cached-clip.mp4",
+      "video bytes",
+    );
+    const thumbVidId = "f-" + thumbVid.id;
+    await uploadThumb(thumbVidId);
+
+    const thumbFetches = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/thumb/" + thumbSiteId)) thumbFetches.push(req.url());
+    });
+    await page.goto(base + "/#sites");
+    await page.reload();
+    const cachedCard = page.locator('.site-card[data-id="' + thumbSiteId + '"]');
+    await cachedCard.locator(".page-shot img").waitFor();
+    assert.equal(await cachedCard.locator("iframe").count(), 0);
+    await cards.last().scrollIntoViewIfNeeded();
+    await cachedCard.scrollIntoViewIfNeeded();
+    await cachedCard.locator(".page-shot img").waitFor();
+    await cachedCard.locator('input[data-action="select"]').click();
+    assert.equal(await cachedCard.locator(".page-shot img").count(), 1);
+    assert.equal(thumbFetches.length, 1);
+
+    await page.goto(base + "/#recent");
+    await b("Grid view").click();
+    const vidCard = page.locator('.tile[data-id="' + thumbVidId + '"]');
+    await vidCard.locator(".visual img").waitFor();
+    assert.equal(await vidCard.locator(".play-badge").count(), 1);
     assert.deepEqual(errors, []);
     console.log(
       "layout, upload, share, unshare, alias, search, preview, move, trash and restore OK",

@@ -21,6 +21,7 @@ import {
   HttpError,
 } from "./core";
 import { content, entry, store, publish, title } from "./content";
+import { thumb, uploadThumb, warmThumb } from "./thumbs";
 import { session, auth, keys, type VerifyGoogle } from "./auth";
 import { organize, suggestLimit } from "./organize";
 import { connectDevice } from "./devices";
@@ -31,7 +32,7 @@ async function list(e: Env, u: Account) {
   const [rows, passkeys, domains, archive] = await Promise.all([
     all<Item>(
       e,
-      `SELECT id,kind,name,original,type,size,updated,revision,parent,color,alias,star,shared,trashed
+      `SELECT id,kind,name,original,type,size,updated,revision,parent,color,alias,star,shared,trashed,thumb
       FROM items WHERE account=? ORDER BY updated DESC`,
       u.id,
     ),
@@ -44,6 +45,7 @@ async function list(e: Env, u: Account) {
     star: !!i.star,
     shared: !!i.shared,
     trashed: !!i.trashed,
+    thumb: !!i.thumb,
     url: visible(i) ? itemURL(e, i) : undefined,
   }));
   return json({
@@ -54,6 +56,7 @@ async function list(e: Env, u: Account) {
     domain: e.SITE_DOMAIN,
     domains: domains.map((d) => d.label),
     storage: "Cloudflare R2",
+    siteThumbs: Boolean(e.BROWSER),
     suggestLimit: suggestLimit(e),
     maxFile: maxDriveFile,
     maxPage: MAX_PAGE,
@@ -255,7 +258,13 @@ async function destination(e: Env, u: Account, parent: string) {
     "Choose an existing folder.",
   );
 }
-async function upload(r: Request, e: Env, u: Account, url: URL) {
+async function upload(
+  r: Request,
+  e: Env,
+  u: Account,
+  url: URL,
+  ctx?: ExecutionContext,
+) {
   const name = url.searchParams.get("name"),
     kind = url.searchParams.get("kind"),
     parent = url.searchParams.get("parent") || "";
@@ -287,11 +296,18 @@ async function upload(r: Request, e: Env, u: Account, url: URL) {
     i.name = title(b, kind, name);
   }
   i.sha = await digest(b);
-  await store(e, i, b);
+  const saved = await store(e, i, b);
+  warmThumb(e, saved, ctx, kind === "file" ? undefined : b);
   return json({ id }, 201);
 }
 type Pending = { item: Item; uploadId: string };
-async function multipart(r: Request, e: Env, u: Account, url: URL) {
+async function multipart(
+  r: Request,
+  e: Env,
+  u: Account,
+  url: URL,
+  ctx?: ExecutionContext,
+) {
   const action = url.pathname.slice("/api/parts/".length);
   if (action === "start") {
     const {
@@ -328,7 +344,7 @@ async function multipart(r: Request, e: Env, u: Account, url: URL) {
       Date.now(),
       Date.now() + 86400000,
     ).run();
-    return json({ id });
+    return json({ id, itemId: item.id });
   }
   const id = url.searchParams.get("id");
   const row = found(
@@ -367,7 +383,8 @@ async function multipart(r: Request, e: Env, u: Account, url: URL) {
     const obj = await m.complete(parts);
     check(obj.size === item.size, 409, "Incomplete file.");
     item.updated = iso();
-    await publish(e, item);
+    const saved = await publish(e, item);
+    warmThumb(e, saved, ctx);
   } else if (action === "abort") await m.abort();
   else throw new HttpError(404, "Not found.");
   await sql(
@@ -386,6 +403,7 @@ export async function drive(
   e: Env,
   url: URL,
   verify: VerifyGoogle,
+  ctx?: ExecutionContext,
 ) {
   const path = url.pathname;
   if (["GET", "HEAD"].includes(r.method)) {
@@ -405,9 +423,20 @@ export async function drive(
         path === "/" || path === "/auth" ? "/index.html" : path,
         e.DRIVE_URL,
       );
-      return e.ASSETS.fetch(
+      const res = await e.ASSETS.fetch(
         new Request(asset.toString(), { method: r.method }),
       );
+      if (path !== "/" && path !== "/auth") {
+        const h = new Headers(res.headers);
+        h.set(
+          "Cache-Control",
+          path === "/sans.woff2" || path === "/logo.svg" || path === "/icons.svg"
+            ? "public, max-age=86400"
+            : "public, max-age=0, must-revalidate",
+        );
+        return new Response(res.body, { status: res.status, headers: h });
+      }
+      return res;
     }
     const u = await session(r, e);
     if (path === "/api/library") return list(e, u);
@@ -421,6 +450,17 @@ export async function drive(
         ).first<Item>(),
       );
       return content(r, e, i, true);
+    }
+    if (path.startsWith("/thumb/")) {
+      const i = found(
+        await sql(
+          e,
+          "SELECT * FROM items WHERE id=? AND account=? AND trashed=0",
+          path.slice(7),
+          u.id,
+        ).first<Item>(),
+      );
+      return thumb(r, e, i, ctx);
     }
   }
   check(
@@ -436,7 +476,8 @@ export async function drive(
   if (path.startsWith("/api/organize/")) return organize(r, e, u, path);
   if (path === "/api/edit") return edit(r, e, u);
   if (path === "/api/folders") return folders(r, e, u);
-  if (path === "/api/upload") return upload(r, e, u, url);
-  if (path.startsWith("/api/parts/")) return multipart(r, e, u, url);
+  if (path === "/api/upload") return upload(r, e, u, url, ctx);
+  if (path.startsWith("/api/parts/")) return multipart(r, e, u, url, ctx);
+  if (path.startsWith("/api/thumb/")) return uploadThumb(r, e, u, path.slice(11));
   throw new HttpError(404, "Not found.");
 }

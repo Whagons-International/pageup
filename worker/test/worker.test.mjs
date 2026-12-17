@@ -355,6 +355,130 @@ test("Pageup Worker", async (t) => {
       assert.equal(jev.length, 1);
     },
   );
+  await t.test(
+    "thumbnails and versioned caching enforce isolation, immutability and logout cleanup",
+    async () => {
+      // Minimal valid 1x1 lossless WebP (RIFF....WEBP)
+      const webp = Buffer.from(
+        "UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=",
+        "base64",
+      );
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const siteId = await upload("html", "report.html", "<h1>Cached</h1>");
+      const imgId = await upload("file", "photo.png", png);
+      const vidId = await upload("file", "clip.mp4", "fake video bytes");
+
+      const versioned = await request(
+        drive + "/content/" + siteId + "?v=1",
+        null,
+        alice,
+      );
+      assert.equal(versioned.status, 200);
+      assert.equal(
+        versioned.headers.get("cache-control"),
+        "private, max-age=31536000, immutable",
+      );
+      const unversioned = await request(
+        drive + "/content/" + siteId,
+        null,
+        alice,
+      );
+      assert.equal(
+        unversioned.headers.get("cache-control"),
+        "private, no-store, no-transform",
+      );
+      const dl = await request(
+        drive + "/content/" + siteId + "?v=1&download",
+        null,
+        alice,
+      );
+      assert.equal(
+        dl.headers.get("cache-control"),
+        "private, no-store, no-transform",
+      );
+
+      const imgThumb = await request(
+        drive + "/thumb/" + imgId + "?v=1",
+        null,
+        alice,
+      );
+      assert.equal(imgThumb.status, 200);
+      assert.equal(
+        imgThumb.headers.get("cache-control"),
+        "private, max-age=31536000, immutable",
+      );
+      const etag = imgThumb.headers.get("etag");
+      assert.ok(etag);
+      const notMod = await request(
+        drive + "/thumb/" + imgId + "?v=1",
+        null,
+        alice,
+        { "If-None-Match": etag },
+      );
+      assert.equal(notMod.status, 304);
+
+      assert.equal(
+        (await request(drive + "/api/thumb/" + siteId, "not-webp", alice))
+          .status,
+        400,
+      );
+      assert.equal(
+        (await request(drive + "/api/thumb/" + siteId, webp, bob)).status,
+        404,
+      );
+      assert.equal(
+        (await request(drive + "/api/thumb/" + siteId, webp, alice)).status,
+        204,
+      );
+      assert.equal(
+        (await request(drive + "/api/thumb/" + vidId, webp, alice)).status,
+        204,
+      );
+      const aliceItems = await list(alice);
+      assert.equal(aliceItems.find((i) => i.id === siteId).thumb, true);
+      assert.equal(aliceItems.find((i) => i.id === vidId).thumb, true);
+
+      const siteThumb = await request(
+        drive + "/thumb/" + siteId + "?v=1",
+        null,
+        alice,
+      );
+      assert.equal(siteThumb.status, 200);
+      assert.equal(siteThumb.headers.get("content-type"), "image/webp");
+      assert.equal(
+        siteThumb.headers.get("cache-control"),
+        "private, max-age=31536000, immutable",
+      );
+      assert.deepEqual(Buffer.from(await siteThumb.arrayBuffer()), webp);
+      assert.equal(
+        (await request(drive + "/thumb/" + siteId + "?v=1", null, bob)).status,
+        404,
+      );
+
+      assert.equal((await edit("trash", siteId)).status, 204);
+      assert.equal(
+        (await request(drive + "/thumb/" + siteId + "?v=1", null, alice))
+          .status,
+        404,
+      );
+
+      const font = await request(drive + "/sans.woff2");
+      assert.equal(font.headers.get("cache-control"), "public, max-age=86400");
+      const js = await request(drive + "/drive.js");
+      assert.equal(
+        js.headers.get("cache-control"),
+        "public, max-age=0, must-revalidate",
+      );
+
+      const tempSession = await login("alice");
+      const out = await request(drive + "/auth/logout", {}, tempSession);
+      assert.equal(out.status, 204);
+      assert.equal(out.headers.get("clear-site-data"), '"cache"');
+    },
+  );
   await t.test("disabled accounts cannot use an earlier session", async () => {
     await db
       .prepare("UPDATE accounts SET enabled=0 WHERE id=?")

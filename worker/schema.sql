@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS items (
   parent TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '', alias TEXT NOT NULL DEFAULT '',
   star INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0,
   blob TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL DEFAULT '',
+  thumb INTEGER NOT NULL DEFAULT 0,
   CHECK(alias='' OR (kind IN ('html','site') AND shared=1 AND trashed=0)),
   CHECK(kind!='folder' OR shared=0)
 );

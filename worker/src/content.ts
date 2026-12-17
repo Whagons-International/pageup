@@ -1,6 +1,7 @@
 import { unzipSync } from "fflate";
 import { parse as parseHTML, type DefaultTreeAdapterMap } from "parse5";
 import mime from "mime";
+import { thumbKey } from "./thumbs";
 import {
   type Env,
   type Item,
@@ -118,6 +119,7 @@ export function entry(
     trashed: 0,
     blob: "objects/" + id + "/" + uuid(),
     sha: "",
+    thumb: 0,
   };
 }
 export async function publish(e: Env, i: Item, old?: Item) {
@@ -126,7 +128,7 @@ export async function publish(e: Env, i: Item, old?: Item) {
   if (old) {
     const row = await sql(
       e,
-      `UPDATE items SET kind=?,name=CASE WHEN name=original THEN ? ELSE name END,original=?,type=?,size=?,updated=?,revision=revision+1,blob=?,sha=?
+      `UPDATE items SET kind=?,name=CASE WHEN name=original THEN ? ELSE name END,original=?,type=?,size=?,updated=?,revision=revision+1,blob=?,sha=?,thumb=0
       WHERE id=? AND revision=? AND owner=? AND trashed=0 RETURNING *`,
       i.kind,
       i.name,
@@ -175,7 +177,11 @@ export async function store(
   }
   i.size = obj.size;
   const published = await publish(e, i, old);
-  if (old) await e.BUCKET.delete(old.blob).catch(() => {});
+  if (old)
+    await Promise.all([
+      e.BUCKET.delete(old.blob),
+      e.BUCKET.delete(thumbKey(old.blob)),
+    ]).catch(() => {});
   return published;
 }
 function rangeFor(value: string | null, size: number) {
@@ -217,8 +223,12 @@ export async function content(
   const url = new URL(r.url),
     download =
       url.searchParams.has("download") && (personal || i.kind === "file");
+  const versioned =
+    personal && !download && url.searchParams.get("v") === String(i.revision);
   const head = r.method === "HEAD";
   const h = new Headers({ "Last-Modified": new Date(i.updated).toUTCString() });
+  const etag = '"' + (i.sha || i.id + "-" + i.revision) + '"';
+  if (versioned) h.set("Cache-Control", "private, max-age=31536000, immutable");
   if (i.kind === "folder" || i.trashed) throw new HttpError(404, "Not found.");
   if (!personal && i.kind === "file") h.set("Access-Control-Allow-Origin", "*");
   if (i.kind !== "file" && !download) {
@@ -230,6 +240,9 @@ export async function content(
     if (i.kind === "site") {
       if (!personal && !url.pathname.endsWith("/") && !subpath)
         return redirect(url.origin + url.pathname + "/" + url.search);
+      h.set("ETag", etag);
+      if (r.headers.get("if-none-match") === etag)
+        return new Response(null, { status: 304, headers: h });
       const raw = found(await e.BUCKET.get(i.blob));
       const files = siteFiles(new Uint8Array(await raw.arrayBuffer()));
       const name =
@@ -261,7 +274,6 @@ export async function content(
       );
     }
   }
-  const etag = '"' + (i.sha || i.id + "-" + i.revision) + '"';
   h.set("ETag", etag);
   h.set("Accept-Ranges", "bytes");
   if (r.headers.get("if-none-match") === etag)
