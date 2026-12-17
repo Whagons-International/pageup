@@ -28,7 +28,7 @@ import { connectDevice } from "./devices";
 const maxDriveFile = 5 * 1024 ** 3,
   partBytes = 16 << 20;
 async function list(e: Env, u: Account) {
-  const [rows, passkeys, domains] = await Promise.all([
+  const [rows, passkeys, domains, archive] = await Promise.all([
     all<Item>(
       e,
       `SELECT id,kind,name,original,type,size,updated,revision,parent,color,alias,star,shared,trashed
@@ -37,6 +37,7 @@ async function list(e: Env, u: Account) {
     ),
     keys(e, u.id),
     all<{ label: string }>(e, "SELECT label FROM domains ORDER BY label"),
+    sql(e, "SELECT id FROM items WHERE account=? AND kind='folder' AND owner='system:pr-artifacts' AND trashed=0 AND parent=''", u.id).first<{id:string}>(),
   ]);
   const items = rows.map((i) => ({
     ...i,
@@ -47,6 +48,7 @@ async function list(e: Env, u: Account) {
   }));
   return json({
     items,
+    archive: archive?.id,
     email: u.email,
     keys: passkeys,
     domain: e.SITE_DOMAIN,

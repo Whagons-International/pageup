@@ -248,6 +248,17 @@ test("Pageup Worker", async (t) => {
         await writeFile(dir + "/page.html", "<title>Updated</title>B");
         await cli("update", url, "page.html");
         assert.match(await (await request(url)).text(), /Updated/);
+        const archive = "d-019aa111-0000-7111-8111-000000000099";
+        await db.prepare("INSERT INTO items(id,account,kind,name,owner,updated) VALUES (?,?,'folder','PR artifacts','system:pr-artifacts',?)")
+          .bind(archive,account("alice"),new Date().toISOString()).run();
+        await writeFile(dir+"/after-list.png","test");
+        const proof=await cli("file","after-list.png");
+        assert.equal((await list(alice)).find(i=>i.url===proof).parent,archive);
+        assert.equal(await (await request(proof)).text(),"test");
+        assert.equal((await edit("move",(await list(alice)).find(i=>i.url===proof).id,{parent:""})).status,204);
+        await writeFile(dir+"/after-list.png","update");
+        await cli("update",proof,"after-list.png");
+        assert.equal((await list(alice)).find(i=>i.url===proof).parent,"");
         const name = "sample + ü.txt";
         await writeFile(path.join(dir, name), "one");
         const link = await cli("file", name);

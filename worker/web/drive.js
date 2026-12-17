@@ -47,6 +47,7 @@ let data,
   expanded = false,
   visible = [],
   grouped = new Map(),
+  archived = new Set(),
   totals = new Map(),
   menuID,
   menuScrollTop,
@@ -198,6 +199,14 @@ async function refresh() {
       if (!grouped.has(p)) grouped.set(p, []);
       grouped.get(p).push(i);
     }
+  archived = new Set();
+  const pending = d.archive ? [d.archive] : [];
+  while (pending.length) {
+    const id = pending.pop();
+    if (archived.has(id)) continue;
+    archived.add(id);
+    for (const child of children(id)) pending.push(child.id);
+  }
   totals = new Map();
   for (const i of items.values())
     if (i.kind !== "folder" && !i.trashed) {
@@ -274,11 +283,16 @@ function render() {
     query.match(
       /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/,
     )?.[0] || query;
-  const all = data.items.filter((i) => !i.trashed);
+  const active = data.items.filter((i) => !i.trashed);
+  const all = active.filter((i) => !archived.has(i.id));
+  const inArchive = archived.has(folder);
+  const searchable = inArchive
+    ? active.filter(i => archived.has(i.id) && i.id !== data.archive)
+    : q.length === 36 && items.has("f-" + q) ? active : all;
   const folders = all.filter((i) => i.kind === "folder");
   const files = all.filter((i) => i.kind !== "folder");
   const scope = {
-    home: children(""),
+    home: children("").filter(i => i.id !== data.archive),
     recent: files,
     starred: all.filter((i) => i.star),
     sites: files.filter(isSite),
@@ -286,7 +300,7 @@ function render() {
     trash: data.items.filter((i) => i.trashed),
   };
   let list = q
-    ? (view === "trash" ? scope.trash : all).filter((i) =>
+    ? (view === "trash" ? scope.trash : searchable).filter((i) =>
         [i.name, i.original, i.id, i.alias, i.url, i.alias && link(i)].some(
           (v) => v && v.toLowerCase().includes(q),
         ),
@@ -313,6 +327,11 @@ function render() {
         `<a href="#${id}" class="${!q && id === view ? "current" : ""}" ${id === "home" ? 'data-folder=""' : ""}>${icon(g)}${t}${id === "sites" && scope.sites.length ? `<span class="num">${scope.sites.length}</span>` : ""}</a>`,
     )
     .join("");
+  if (data.archive) {
+    const archive = items.get(data.archive);
+    $("#views").insertAdjacentHTML("beforeend",
+      `<a href="#${archive.id}" data-folder="${archive.id}" class="${inArchive ? "current" : ""}">${icon("archive")}${esc(archive.name)}</a>`);
+  }
   $("#folders").innerHTML =
     folders
       .filter((i) => !i.parent)
@@ -333,7 +352,7 @@ function render() {
   for (const i of data.items)
     amounts[usage.findIndex(([, fn]) => fn(i))] += i.size;
   $("#storage").innerHTML =
-    `<div class="storage-title">${icon("cloud")}Storage</div><div class="bar">${amounts.map((n, k) => (n ? `<i title="${usage[k][0]} · ${size(n)}" style="--tone:${["#8368ec", "#55bba6", "#91b6fb"][k]};flex:${n}"></i>` : "")).join("")}</div><b>${size(total)}</b> used<small>${esc(data.storage)} · ${files.length.toLocaleString()} files</small>`;
+    `<div class="storage-title">${icon("cloud")}Storage</div><div class="bar">${amounts.map((n, k) => (n ? `<i title="${usage[k][0]} · ${size(n)}" style="--tone:${["#8368ec", "#55bba6", "#91b6fb"][k]};flex:${n}"></i>` : "")).join("")}</div><b>${size(total)}</b> used<small>${esc(data.storage)} · ${active.filter(i => i.kind !== "folder").length.toLocaleString()} files</small>`;
   const parents = crumbs(folder).slice(0, -1);
   $("#location").innerHTML =
     (folder && !q

@@ -96,7 +96,7 @@ async function suggest(r: Request, e: Env, u: Account) {
     ),
     all<Dir>(
       e,
-      "SELECT id,parent,name FROM items WHERE account=? AND trashed=0 AND kind='folder' ORDER BY updated DESC,id",
+      "SELECT id,parent,name FROM items WHERE account=? AND trashed=0 AND kind='folder' AND owner!='system:pr-artifacts' ORDER BY updated DESC,id",
       u.id,
     ),
   ]);

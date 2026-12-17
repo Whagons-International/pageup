@@ -31,6 +31,10 @@ try {
       )
       .run();
   }
+  await db.prepare("INSERT INTO items(id,account,kind,name,owner,updated) VALUES (?,?,'folder','PR artifacts','system:pr-artifacts',?)")
+    .bind(id("d", 99),owner,new Date().toISOString()).run();
+  await db.prepare("INSERT INTO items(id,account,kind,name,original,parent,updated,shared) VALUES (?,?,'file','after-list.png','after-list.png',?,?,1)")
+    .bind(id("f", 5000),owner,id("d", 99),new Date().toISOString()).run();
   // Exercise pagination and old-link search on a large library without
   // passing any real titles, accounts or file content to the browser.
   await db

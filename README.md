@@ -15,6 +15,14 @@ The Whagons Cloudflare Worker serves the library and public links on separate or
 - Choose **Appearance** for light mode, dark mode or the system setting. Pageup remembers your choice in this browser.
 - Trash disables sharing. Restoring keeps the item private. Only empty folders can be trashed. Trash is retained and counts toward storage. CLI file deletion still removes the underlying file.
 
+## PR artifacts
+
+For GitHub reviews, prefer native [Pull Request Artifacts](https://github.com/github/gh-pr-artifact). Existing links to Pageup screenshots and recordings stay available with their original sharing settings.
+
+If your sidebar has **PR artifacts**, open it to browse or search archived evidence. The archive stays out of My drive, Recent, Shared links and ordinary searches. Pasting a file URL or UUID still finds it. Use **Move to…** to return an item to your regular folders. Archived files still count toward storage.
+
+In those accounts, new CLI file uploads with names such as `before.png`, `after-list.png` or `before-walk.webm` go directly to the archive. Browser uploads remain where you put them. Replacing a file preserves its current location.
+
 ## Publish from a terminal
 
 ```console

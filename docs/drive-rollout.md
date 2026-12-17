@@ -61,6 +61,12 @@ scripts/drive-sql.py "$S/export/organized.json" "$S/accounts.json" > "$S/import.
 6. Upload only `export/objects/` to R2 `objects/` with immutable writes. Verify every object by downloading it and comparing its contents. Catch late writes from each source and repeat the affected checks. Initialize D1 and import the verified records in parent-first order. Verify all owners, device roles, parent links, checksums and revisions against the manifest.
 7. Verify the new service before stopping the old writers. Recheck public addresses, nested pages, file hashes, range requests and both device profiles. Reconcile any last writes before closing the migration. Retire the personal service without pointing its hostname at Whagons. Delete local working copies when verification is complete.
 
+## PR evidence archive
+
+An account can opt in with a single top-level folder whose `owner` is `system:pr-artifacts`. Use a fresh `d-` prefixed UUIDv7, kind `folder`, an approved account ID, display name `PR artifacts` and a UTC update timestamp. Check for an existing marker first. The folder name alone never activates routing. The signed CLI looks up the marker in the uploading account for new before/after image and video files. The UI keeps the whole subtree separate. Renaming the archive leaves the routing intact.
+
+For historical cleanup, review shared media candidates by account, filename and original folder. Update only `parent`, rechecking ownership, sharing, trash status and prior location in the same statement. Verify each public link, size and ETag. Never delete R2 objects during a move.
+
 ## Recovery
 
 Keep the original volume and Telegram-backed store offline as migration rollback copies. Avoid directing users to the retired personal hostname. For an application regression, roll back to a compatible Worker version with the same D1 and R2 bindings. For data recovery, preserve current D1 and R2, restore a consistent pair to isolated resources, and reconcile later uploads, revocations and sharing changes before reopening access. A legacy server cannot enforce the Drive sharing controls. Keep production objects inaccessible to it.

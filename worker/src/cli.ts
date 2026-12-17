@@ -152,6 +152,13 @@ export async function cli(r: Request, e: Env, path: string) {
     "",
     true,
   );
+  // Only provisioned libraries receive PR media automatically. Existing
+  // revisions retain the location chosen by the user.
+  if (create && file && account &&
+      /^(?:before|after)\d*(?:[._ -].*)?\.(?:png|jpe?g|webp|gif|mp4|mov|webm)$/i.test(name)) {
+    const archive = await sql(e, "SELECT id FROM items WHERE account=? AND kind='folder' AND owner='system:pr-artifacts' AND trashed=0 AND parent=''", account).first<{id:string}>();
+    if (archive) i.parent = archive.id;
+  }
   i.sha = sha;
   if (
     old &&

@@ -324,6 +324,17 @@ const { chromium } = require("playwright"),
       assert.equal(await page.locator(".row").count(), 12);
       assert.equal(await page.locator(".folder").count(), 8);
       await snap("organized");
+      const proof=page.locator(".row").getByText("after-list.png");
+      assert.equal(await proof.count(),0);
+      for (const name of ["Recent","Shared links"]) {
+        await page.getByRole("link",{name,exact:true}).click();
+        await page.getByRole("heading",{name,exact:true}).waitFor();
+        assert.equal(await proof.count(),0);
+      }
+      await page.getByRole("link",{name:"PR artifacts"}).click();
+      await proof.waitFor();
+      await page.getByRole("link",{name:"My drive",exact:true}).first().click();
+      await page.getByText("Recent files",{exact:false}).first().waitFor();
       const query =
         "https://retired.example.org/f/019aa111-0000-7111-8111-000000004000/old.txt";
       await page.locator("#search").fill(query);
