@@ -83,6 +83,8 @@ func TestParseTarget(t *testing.T) {
 	id := "019f620a-226d-7981-88d3-83da3b460b6c"
 	endpoint := "https://pageup.whagons.com"
 	for value, expected := range map[string]targetKind{
+		"https://pages.gabrielmalek.com/" + id:                 targetPage,
+		"https://pages.gabrielmalek.com/f/" + id + "/test.txt": targetFile,
 		id:                                     targetAny,
 		endpoint + "/" + id:                    targetPage,
 		endpoint + "/" + id + "/":              targetPage,

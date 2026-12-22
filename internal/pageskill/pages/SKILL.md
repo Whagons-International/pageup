@@ -23,14 +23,16 @@ Windows PowerShell:
 irm https://pageup.whagons.com/install.ps1 | iex
 ```
 
-Authorize the device with a Google account on the Whagons developer allowlist:
+Authorize the device using an approved Pageup account.
 
 ```sh
 pageup-whagons auth login
 pageup-whagons doctor
 ```
 
-`pageup-whagons auth login` opens a browser. On an SSH or headless machine, use `pageup-whagons auth login --no-open`; it prints `https://pageup.whagons.com/auth` and a short device code to enter on a computer with a browser. Keep the remote command running until approval completes. The server checks the same developer allowlist used by Whagons developer mode. Pageup stores a revocable device key after login and does not retain the Google token.
+`pageup-whagons auth login` opens a browser. On an SSH or headless machine, use `pageup-whagons auth login --no-open`. It prints `https://drive.whagons.com/auth` and a short device code to enter on a computer with a browser. Keep the remote command running until approval completes. Approve the device from your signed-in account at [Pageup Drive](https://drive.whagons.com). Search the library by page title, filename, UUID, or an old personal link. Browser uploads start private. CLI uploads are public to anyone with the link. You can sign in with Google or a previously enrolled Pageup passkey. Pageup stores a revocable device key after login and does not retain the Google token.
+
+The drive indexes published files and page titles automatically. Use a descriptive HTML title so the owner can search for the page later.
 
 ## Build the artifact
 
@@ -84,7 +86,7 @@ pageup-whagons update PAGE_URL path/to/site
 generate-html | pageup-whagons update PAGE_UUID -
 ```
 
-`pageup-whagons update` accepts either the full Pageup URL or its UUIDv7, replaces the HTML in place, and keeps the same page UUID. It can also convert a standalone page to a site or a site back to a standalone page; site URLs include a trailing slash so relative links resolve correctly. The key that created a page can update it; an admin key can update any page. Pages created before ownership tracking are admin-only until first updated by an admin. Use a new upload when the artifact should have a distinct URL or history boundary.
+`pageup-whagons update` accepts either the full Pageup URL or its UUIDv7, replaces the HTML in place, and keeps the same page UUID. It can also convert a standalone page to a site or a site back to a standalone page; site URLs include a trailing slash so relative links resolve correctly. The key that created a page can update it; an admin key can update a shared page. Pages created before ownership tracking are admin-only until first updated by an admin. Use a new upload when the artifact should have a distinct URL or history boundary.
 
 Do not print, copy, or commit `~/.config/pageup-whagons/config.json`. If authentication is missing, run `pageup-whagons auth login`. Never transfer a private key between devices.
 

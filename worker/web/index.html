@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <script src="/theme.js"></script>
+    <title>Pageup Drive</title>
+    <link rel="icon" href="/logo.svg" />
+    <link rel="stylesheet" href="/drive.css" />
+    <script type="module" src="/drive.js"></script>
+  </head>
+  <body>
+    <div id="loading" class="center">
+      <img src="/logo.svg" alt="Pageup" width="48" />
+    </div>
+    <section id="signin" hidden>
+      <button
+        class="icon login-theme"
+        data-action="theme"
+        title="Appearance"
+        aria-label="Appearance"
+      >
+        <i data-icon="sun-moon"></i>
+      </button>
+      <div class="sign-in-card">
+        <div class="brand"><img src="/logo.svg" alt="" />Pageup</div>
+        <h1>Sign in to your drive</h1>
+        <button class="btn primary" data-action="google">
+          <svg width="19" height="19" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="12" fill="white" />
+            <path
+              fill="#4285f4"
+              d="M20 12c0-.6 0-1-.1-1.4H12V14h4.5a4 4 0 0 1-1.7 2.5l2.8 2.1C19.2 17 20 14.8 20 12Z"
+            />
+            <path
+              fill="#34a853"
+              d="M12 20.2c2.3 0 4.1-.7 5.6-1.8l-2.8-2.1A5 5 0 0 1 7.4 14l-2.9 2.1a8.4 8.4 0 0 0 7.5 4.1Z"
+            />
+            <path
+              fill="#fbbc05"
+              d="M7.4 14a5 5 0 0 1 0-4L4.5 7.9a9 9 0 0 0 0 8.2Z"
+            />
+            <path
+              fill="#ea4335"
+              d="M12 7c1.3 0 2.4.4 3.3 1.3l2.5-2.4a8.5 8.5 0 0 0-13.3 2l2.9 2A5 5 0 0 1 12 7Z"
+            /></svg
+          >Continue with Google
+        </button>
+        <button class="btn" data-action="login">
+          <i data-icon="fingerprint"></i>Sign in with a passkey
+        </button>
+        <p id="login-error" role="alert"></p>
+      </div>
+    </section>
+    <div id="app" hidden>
+      <div id="shade" data-action="close-nav"></div>
+      <aside id="sidebar">
+        <a href="#home" class="brand"><img src="/logo.svg" alt="" />Pageup</a>
+        <nav id="views" aria-label="Library"></nav>
+        <div class="side-label">
+          Folders<button
+            class="icon"
+            data-action="folder"
+            aria-label="New folder"
+          >
+            <i data-icon="plus"></i>
+          </button>
+        </div>
+        <nav id="folders" aria-label="Folders"></nav>
+        <div id="storage"></div>
+      </aside>
+      <main>
+        <header>
+          <button
+            class="icon mobile"
+            data-action="menu"
+            aria-label="Show navigation"
+          >
+            <i data-icon="menu"></i>
+          </button>
+          <label class="search"
+            ><i data-icon="search"></i
+            ><input
+              type="search"
+              id="search"
+              placeholder="Search files and folders"
+              aria-label="Search files and folders"
+              autocomplete="off"
+            /><kbd>/</kbd></label
+          >
+          <button
+            class="icon"
+            data-action="refresh"
+            aria-label="Refresh drive"
+            title="Refresh"
+          >
+            <i data-icon="refresh-cw"></i>
+          </button>
+          <button
+            class="icon"
+            data-action="theme"
+            title="Appearance"
+            aria-label="Appearance"
+          >
+            <i data-icon="sun-moon"></i>
+          </button>
+          <button
+            id="account"
+            data-action="account"
+            aria-label="Account and passkeys"
+          ></button>
+        </header>
+        <section id="workspace">
+          <div class="toolbar">
+            <div id="location"></div>
+            <div class="actions">
+              <button
+                data-action="folder"
+                class="btn"
+                aria-label="Create folder"
+              >
+                <i data-icon="folder-plus"></i><span>New folder</span></button
+              ><button class="btn primary" data-action="upload">
+                <i data-icon="upload"></i>Upload
+              </button>
+            </div>
+          </div>
+          <div id="folder-section"></div>
+          <div id="tools"></div>
+          <div id="content"></div>
+          <div id="pager"></div>
+        </section>
+      </main>
+    </div>
+    <input hidden type="file" id="folder-picker" webkitdirectory multiple />
+    <input hidden type="file" id="picker" multiple />
+    <input hidden type="file" id="site-picker" accept=".zip" />
+    <div id="drop" hidden>
+      <div>
+        <i data-icon="cloud-upload"></i>
+        <h2>Drop to upload</h2>
+        <p>Only you can see new uploads.</p>
+      </div>
+    </div>
+    <div id="menu" popover="auto"></div>
+    <dialog></dialog>
+    <div id="toast" role="status" hidden></div>
+    <section id="progress" hidden aria-live="polite"></section>
+    <noscript>Enable JavaScript to use your Pageup drive.</noscript>
+  </body>
+</html>

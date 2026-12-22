@@ -78,11 +78,19 @@ func (command invocation) loadConfig(target string) (client.Config, error) {
 	if err != nil || targetURL.User != nil {
 		return config, configErr
 	}
-	for _, candidate := range []client.Profile{"personal", "whagons"} {
-		if _, _, err := parseTarget(target, candidate.Endpoint()); err == nil &&
-			targetURL.IsAbs() && !client.SameEndpoint(config.Endpoint, candidate.Endpoint()) {
-			config, _, err := candidate.Config()
-			return config, err
+	// A historical link no longer implies a separate account. Keep the active
+	// Whagons credential when it can serve the target.
+	origin := targetURL.Scheme + "://" + targetURL.Host
+	if configErr == nil && client.SameEndpoint(client.ActiveEndpoint(config.Endpoint), client.ActiveEndpoint(origin)) {
+		return config, nil
+	}
+	if !client.SameEndpoint(client.ActiveEndpoint(origin), client.WhagonsEndpoint) {
+		return config, configErr
+	}
+	for _, candidate := range []client.Profile{"whagons", "personal"} {
+		saved, _, err := candidate.Config()
+		if !errors.Is(err, os.ErrNotExist) {
+			return saved, err
 		}
 	}
 	return config, configErr

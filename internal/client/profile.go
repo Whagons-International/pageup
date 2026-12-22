@@ -13,6 +13,15 @@ const (
 	WhagonsEndpoint  = "https://pageup.whagons.com"
 )
 
+// ActiveEndpoint maps only the retired built-in origin. Other custom
+// endpoints keep their existing routing and signing boundaries.
+func ActiveEndpoint(endpoint string) string {
+	if SameEndpoint(endpoint, PersonalEndpoint) {
+		return WhagonsEndpoint
+	}
+	return strings.TrimRight(endpoint, "/")
+}
+
 type Profile string
 
 func ParseProfile(name string) (Profile, error) {

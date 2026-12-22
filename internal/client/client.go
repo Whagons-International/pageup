@@ -44,7 +44,9 @@ func New(config Config, version string) (*Client, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	endpoint, _ := url.Parse(strings.TrimRight(config.Endpoint, "/"))
+	// The legacy personal store was imported into the Whagons Worker, including
+	// its device public keys. Never send requests to the retired hostname.
+	endpoint, _ := url.Parse(ActiveEndpoint(config.Endpoint))
 	privateKey, _ := config.Private()
 	return &Client{
 		endpoint:       endpoint,

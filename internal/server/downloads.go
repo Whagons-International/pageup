@@ -87,7 +87,7 @@ case ":$PATH:" in
   *) echo "Add $(dirname "$destination") to PATH." ;;
 esac
 echo "Run: pageup-whagons auth login --endpoint $base_url --name \"this computer\""
-echo "Select another service with: pageup-whagons --profile personal doctor"
+echo "Your library: https://drive.whagons.com"
 `
 	writer.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	writer.Header().Set("Cache-Control", "no-store")
@@ -117,7 +117,7 @@ if (($UserPath -split ';') -notcontains $InstallDir) {
 }
 Write-Host "Installed pageup-whagons to $Destination"
 Write-Host "Open a new terminal, then run: pageup-whagons auth login --endpoint $BaseUrl --name 'this computer'"
-Write-Host "Select another service with: pageup-whagons --profile personal doctor"
+Write-Host "Your library: https://drive.whagons.com"
 `
 	writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	writer.Header().Set("Cache-Control", "no-store")

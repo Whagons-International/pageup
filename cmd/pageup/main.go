@@ -124,7 +124,7 @@ func (command invocation) runAuth(args []string) error {
 			if err == nil {
 				err = client.SaveConfig(path, config, false)
 			}
-		} else if err == nil && !client.SameEndpoint(config.Endpoint, service) {
+		} else if err == nil && !client.SameEndpoint(client.ActiveEndpoint(config.Endpoint), client.ActiveEndpoint(service)) {
 			return fmt.Errorf("existing credentials belong to %s; use --force to replace them or PAGEUP_CONFIG to keep separate Pageup identities", config.Endpoint)
 		}
 	}
@@ -704,7 +704,7 @@ func (command invocation) runDoctor(args []string) error {
 	if err != nil {
 		return fmt.Errorf("credential check failed: %w", err)
 	}
-	fmt.Printf("endpoint   %s\n", config.Endpoint)
+	fmt.Printf("endpoint   %s\n", client.ActiveEndpoint(config.Endpoint))
 	fmt.Printf("server     %s (%s)\n", health["status"], health["version"])
 	fmt.Printf("credential %s (%s, %s)\n", key.Name, key.ID, key.Role)
 	return nil
@@ -915,12 +915,11 @@ func parseTarget(value, endpoint string) (string, targetKind, error) {
 	if err != nil || !targetURL.IsAbs() || targetURL.User != nil {
 		return "", targetAny, errors.New("target must be a UUIDv7 or a Pageup URL")
 	}
-	endpointURL, err := url.Parse(endpoint)
-	if err != nil {
-		return "", targetAny, errors.New("configured Pageup endpoint is invalid")
-	}
-	if !strings.EqualFold(targetURL.Scheme, endpointURL.Scheme) || !strings.EqualFold(targetURL.Host, endpointURL.Host) {
-		return "", targetAny, fmt.Errorf("Pageup URL must belong to %s", strings.TrimRight(endpoint, "/"))
+	// Both historical origins identify objects on the same Whagons service.
+	// Parse the target only for its ID. Never sign a request to its host.
+	origin := client.ActiveEndpoint(targetURL.Scheme + "://" + targetURL.Host)
+	if !client.SameEndpoint(origin, client.ActiveEndpoint(endpoint)) {
+		return "", targetAny, fmt.Errorf("Pageup URL must belong to %s", client.ActiveEndpoint(endpoint))
 	}
 	if rest, ok := strings.CutPrefix(targetURL.Path, "/f/"); ok {
 		id, _, _ := strings.Cut(rest, "/")
@@ -967,11 +966,12 @@ func printJSON(value any) error {
 }
 
 func printUsage(writer io.Writer) {
-	fmt.Fprintln(writer, `pageup — private HTML uploads, shareable URLs
+	fmt.Fprintln(writer, `pageup — publish a page or file to anyone with its link
+Use https://drive.whagons.com for private uploads.
 
 Publishing profiles (place --profile first):
-  pageup --profile personal|whagons <command or file>
-  pageup profile default [personal|whagons|auto]
+  pageup --profile whagons <command or file>
+  pageup profile default [whagons|auto]
 
 Usage:
   pageup-whagons <file.html|site-directory>    upload in one command
