@@ -1,3 +1,5 @@
+import { autoOpenInStudio, canEditInStudio, openStudio } from "./studio.js";
+
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (value) =>
@@ -24,6 +26,7 @@ const tones = {
 };
 const nav = {
   home: ["hard-drive", "My drive"],
+  "shared-with-me": ["user-round", "Shared with me"],
   recent: ["clock-3", "Recent"],
   starred: ["star", "Starred"],
   sites: ["globe", "Sites"],
@@ -46,6 +49,7 @@ let data,
   expanded = false,
   visible = [],
   grouped = new Map(),
+  sharedGrouped = new Map(),
   archived = new Set(),
   totals = new Map(),
   menuID,
@@ -116,7 +120,10 @@ const failedThumbs = new Set();
 const link = (i) =>
   i.alias ? "https://" + i.alias + "." + data.domain + "/" : i.url;
 const current = () => items.get(folder);
-const children = (id) => grouped.get(id) || [];
+const children = (id) =>
+  (id && items.get(id)?.sharedWithMe
+    ? sharedGrouped.get(id)
+    : grouped.get(id)) || [];
 function crumbs(id) {
   const parts = [];
   while (id && items.has(id) && parts.length <= items.size) {
@@ -177,6 +184,7 @@ function signedOut() {
   $("#account").removeAttribute("title");
   items.clear();
   grouped.clear();
+  sharedGrouped.clear();
   selected.clear();
   failedThumbs.clear();
   modal.close();
@@ -194,14 +202,24 @@ async function refresh() {
   const d = await api("/api/library");
   if (seq !== loading) return;
   data = d;
-  items = new Map(data.items.map((i) => [i.id, i]));
+  const sharedList = data.sharedItems || [];
+  items = new Map([
+    ...data.items.map((i) => [i.id, i]),
+    ...sharedList.map((i) => [i.id, i]),
+  ]);
   grouped = new Map();
-  for (const i of items.values())
+  for (const i of data.items)
     if (!i.trashed) {
       const p = i.parent || "";
       if (!grouped.has(p)) grouped.set(p, []);
       grouped.get(p).push(i);
     }
+  sharedGrouped = new Map();
+  for (const i of sharedList) {
+    const p = i.parent || "";
+    if (!sharedGrouped.has(p)) sharedGrouped.set(p, []);
+    sharedGrouped.get(p).push(i);
+  }
   archived = new Set();
   const pending = d.archive ? [d.archive] : [];
   while (pending.length) {
@@ -227,7 +245,28 @@ async function refresh() {
     const code = new URLSearchParams(location.search).get("code");
     history.replaceState(null, "", "/");
     deviceDialog(code);
+  } else if (location.pathname === "/cubby/auth/login") {
+    const p = new URLSearchParams(location.search);
+    const params = {
+      app_redirect: p.get("app_redirect") || "",
+      state: p.get("state") || "",
+      code_challenge: p.get("code_challenge") || "",
+      code_challenge_method: p.get("code_challenge_method") || "S256",
+    };
+    history.replaceState(null, "", "/");
+    cubbyLoginDialog(params);
   }
+}
+function cubbyLoginDialog(params) {
+  dialog(
+    "Connect Whagons Drive Desktop",
+    `<p>Sign in to the desktop app as <strong>${esc(data.email)}</strong> to browse and sync local folders on Mac, Linux, or Windows.</p>`,
+    "Connect desktop app",
+    async () => {
+      const result = await api("/cubby/auth/approve", params);
+      location.href = result.redirect;
+    },
+  );
 }
 function deviceDialog(code = "") {
   dialog(
@@ -345,17 +384,26 @@ function render() {
     : q.length === 36 && items.has("f-" + q) ? active : all;
   const folders = all.filter((i) => i.kind === "folder");
   const files = all.filter((i) => i.kind !== "folder");
+  const sharedList = data.sharedItems || [];
+  const inShared = view === "shared-with-me" || !!current()?.sharedWithMe;
   const scope = {
     home: children("").filter(i => i.id !== data.archive),
+    "shared-with-me": sharedGrouped.get("") || [],
     recent: files,
     starred: all.filter((i) => i.star),
     sites: files.filter(isSite),
     shared: files.filter((i) => i.shared),
     trash: data.items.filter((i) => i.trashed),
   };
+  const sharedRootCount = scope["shared-with-me"].length;
   let list = q
-    ? (view === "trash" ? scope.trash : searchable).filter((i) =>
-        [i.name, i.original, i.id, i.alias, i.url, i.alias && link(i)].some(
+    ? (view === "trash"
+        ? scope.trash
+        : inShared
+          ? sharedList
+          : [...searchable, ...sharedList]
+      ).filter((i) =>
+        [i.name, i.original, i.id, i.alias, i.url, i.ownerEmail, i.alias && link(i)].some(
           (v) => v && v.toLowerCase().includes(q),
         ),
       )
@@ -378,7 +426,7 @@ function render() {
   $("#views").innerHTML = Object.entries(nav)
     .map(
       ([id, [g, t]]) =>
-        `<a href="#${id}" class="${!q && id === view ? "current" : ""}" ${id === "home" ? 'data-folder=""' : ""}>${icon(g)}${t}${id === "sites" && scope.sites.length ? `<span class="num">${scope.sites.length}</span>` : ""}</a>`,
+        `<a href="#${id}" class="${!q && (id === view || (id === "shared-with-me" && current()?.sharedWithMe)) ? "current" : ""}" ${id === "home" ? 'data-folder=""' : ""}>${icon(g)}${t}${id === "sites" && scope.sites.length ? `<span class="num">${scope.sites.length}</span>` : id === "shared-with-me" && sharedRootCount ? `<span class="num">${sharedRootCount}</span>` : ""}</a>`,
     )
     .join("");
   if (data.archive) {
@@ -406,13 +454,19 @@ function render() {
   for (const i of data.items)
     amounts[usage.findIndex(([, fn]) => fn(i))] += i.size;
   $("#storage").innerHTML =
-    `<div class="storage-title">${icon("cloud")}Storage</div><div class="bar">${amounts.map((n, k) => (n ? `<i title="${usage[k][0]} · ${size(n)}" style="--tone:${["#8368ec", "#55bba6", "#91b6fb"][k]};flex:${n}"></i>` : "")).join("")}</div><b>${size(total)}</b> used<small>${esc(data.storage)} · ${active.filter(i => i.kind !== "folder").length.toLocaleString()} files</small>`;
+    `<button class="btn" style="width:100%;justify-content:center;margin-bottom:12px" data-action="desktop">${icon("laptop")}Get desktop app</button><div class="storage-title">${icon("cloud")}Storage</div><div class="bar">${amounts.map((n, k) => (n ? `<i title="${usage[k][0]} · ${size(n)}" style="--tone:${["#8368ec", "#55bba6", "#91b6fb"][k]};flex:${n}"></i>` : "")).join("")}</div><b>${size(total)}</b> used<small>${esc(data.storage)} · ${active.filter(i => i.kind !== "folder").length.toLocaleString()} files</small>`;
   const parents = crumbs(folder).slice(0, -1);
+  const rootCrumb = current()?.sharedWithMe
+    ? `<a href="#shared-with-me">Shared with me</a>`
+    : `<a href="#home" data-folder="">My drive</a>`;
   $("#location").innerHTML =
     (folder && !q
-      ? `<div class="crumbs"><a href="#home" data-folder="">My drive</a>${parents.map((i) => icon("chevron-right") + `<a href="#${i.id}" data-folder="${i.id}">${esc(i.name)}</a>`).join("")}${icon("chevron-right")}</div>`
+      ? `<div class="crumbs">${rootCrumb}${parents.map((i) => icon("chevron-right") + `<a href="#${i.id}" data-folder="${i.id}">${esc(i.name)}</a>`).join("")}${icon("chevron-right")}</div>`
       : "") + `<h1>${esc(title)}</h1>`;
-  $(".actions").hidden = !!q || view === "trash";
+  const readOnlyShared =
+    view === "shared-with-me" ||
+    (current()?.sharedWithMe && current().accessRole !== "editor");
+  $(".actions").hidden = !!q || view === "trash" || readOnlyShared;
   const columns = lastColumns;
   const cap = mobile.matches ? 4 : columns * 2;
   $("#folder-section").innerHTML = dir.length
@@ -493,6 +547,11 @@ function empty(q, dirs) {
           "No public links",
           "Share a file to make it available by link.",
         ],
+        "shared-with-me": [
+          "user-round",
+          "Nothing shared with you yet",
+          "Files and folders teammates share with your email appear here.",
+        ],
       }[view] || [
         "cloud-upload",
         folder ? "Add files to this folder" : "Drop your files here",
@@ -502,7 +561,17 @@ function empty(q, dirs) {
 }
 function folderCard(i) {
   const count = totals.get(i.id) || 0;
-  return `<article class="folder" style="--tone:${tones[i.color]}" data-id="${i.id}" data-folder="${i.id}" draggable="${!i.trashed}"><a href="#${i.id}" ${i.trashed ? 'data-action="restore"' : ""} title="${esc(i.name)}"><span class="folder-art"><i></i><b></b></span><strong class="cut">${esc(i.name)}</strong><small>${i.trashed ? "Restore folder" : count.toLocaleString() + " file" + (count === 1 ? "" : "s")}${i.star ? " · Starred" : ""}</small></a>${tool("more", "ellipsis", "More options for " + i.name)}</article>`;
+  const people = i.sharedWith?.length || 0;
+  const meta = i.trashed
+    ? "Restore folder"
+    : i.sharedWithMe
+      ? `${i.ownerEmail} · ${i.accessRole === "editor" ? "Can edit" : "Can view"}`
+      : count.toLocaleString() +
+        " file" +
+        (count === 1 ? "" : "s") +
+        (people ? ` · Shared (${people})` : "") +
+        (i.star ? " · Starred" : "");
+  return `<article class="folder" style="--tone:${tones[i.color]}" data-id="${i.id}" data-folder="${i.id}" draggable="${!i.trashed && !i.sharedWithMe}"><a href="#${i.id}" ${i.trashed ? 'data-action="restore"' : ""} title="${esc(i.name)}"><span class="folder-art"><i></i><b></b></span><strong class="cut">${esc(i.name)}</strong><small>${esc(meta)}</small></a>${tool("more", "ellipsis", "More options for " + i.name)}</article>`;
 }
 function listHeader() {
   const head = (field, t) =>
@@ -518,27 +587,42 @@ const thumb = (i, iconOnly = false) => {
   return `<span class="thumb" style="--tone:${type(i)[2]}">${showImage ? `<img loading="lazy" decoding="async" src="${src}" alt="">` : icon(type(i)[1])}</span>`;
 };
 const star = (i) =>
-  i.trashed
-    ? tool("restore", "undo-2", "Restore")
-    : tool(
-        "star",
-        "star",
-        i.star ? "Unstar" : "Star",
-        i.star ? "favorite" : "star-idle",
-      );
-const access = (i) =>
-  `<span class="access ${i.shared ? "live" : ""}">${icon(i.shared ? "link-2" : "lock-keyhole")}${i.shared ? "Anyone with link" : "Private"}</span>`;
+  i.sharedWithMe
+    ? ""
+    : i.trashed
+      ? tool("restore", "undo-2", "Restore")
+      : tool(
+          "star",
+          "star",
+          i.star ? "Unstar" : "Star",
+          i.star ? "favorite" : "star-idle",
+        );
+const access = (i) => {
+  if (i.sharedWithMe) {
+    return `<span class="access live" title="${esc("Shared by " + i.ownerEmail)}">${icon("user-round")}${i.accessRole === "editor" ? "Can edit" : "Can view"}</span>`;
+  }
+  const people = i.sharedWith?.length || 0;
+  if (i.shared) {
+    return `<span class="access live">${icon("link-2")}Anyone with link${people ? ` (+${people})` : ""}</span>`;
+  }
+  if (people) {
+    return `<span class="access live">${icon("user-round")}Shared (${people})</span>`;
+  }
+  return `<span class="access">${icon("lock-keyhole")}Private</span>`;
+};
 function label(i, grid = false) {
-  const info = i.alias
-    ? i.alias + "." + data.domain
-    : search.value || (!folder && i.parent)
-      ? locationName(i.parent)
-      : grid || mobile.matches
-        ? size(i.size) +
-          " · " +
-          date(i.updated) +
-          (mobile.matches ? (i.shared ? " · Shared" : " · Private") : "")
-        : "";
+  const info = i.sharedWithMe
+    ? "Shared by " + i.ownerEmail
+    : i.alias
+      ? i.alias + "." + data.domain
+      : search.value || (!folder && i.parent)
+        ? locationName(i.parent)
+        : grid || mobile.matches
+          ? size(i.size) +
+            " · " +
+            date(i.updated) +
+            (mobile.matches ? (i.shared ? " · Shared" : " · Private") : "")
+          : "";
   return `<button data-action="${i.trashed ? "restore" : "open"}" class="open" title="${esc(i.name)}"><strong class="cut">${esc(i.name)}</strong>${info ? `<small class="cut">${esc(info)}</small>` : ""}</button>`;
 }
 // Mount fallback iframes only close to the viewport when a site thumbnail
@@ -594,7 +678,7 @@ document.addEventListener(
   true,
 );
 function row(i) {
-  return `<article data-id="${i.id}" class="row ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed}"><div class="label">${check(i)}${view === "sites" && isSite(i) ? pageShot(i) : thumb(i)}${label(i)}</div>${i.trashed ? access(i) : `<button data-action="share" title="Manage sharing" class="access-button">${access(i)}</button>`}<span class="date-cell muted" title="${new Date(i.updated).toLocaleString()}">${date(i.updated)}</span><span class="size-cell muted">${size(i.size)}</span><span class="row-end">${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}</span></article>`;
+  return `<article data-id="${i.id}" class="row ${selected.has(i.id) ? "picked" : ""}" draggable="${!i.trashed && !i.sharedWithMe}"><div class="label">${i.sharedWithMe ? "" : check(i)}${view === "sites" && isSite(i) ? pageShot(i) : thumb(i)}${label(i)}</div>${i.trashed || i.sharedWithMe ? access(i) : `<button data-action="share" title="Manage sharing" class="access-button">${access(i)}</button>`}<span class="date-cell muted" title="${new Date(i.updated).toLocaleString()}">${date(i.updated)}</span><span class="size-cell muted">${size(i.size)}</span><span class="row-end">${star(i)}${tool("more", "ellipsis", "More options for " + i.name)}</span></article>`;
 }
 function tile(i, quick = false) {
   if (view === "sites" && isSite(i)) {
@@ -654,6 +738,25 @@ function popup(target, rows, id = "") {
 }
 function more(el, i) {
   const file = i.kind !== "folder";
+  if (i.sharedWithMe) {
+    popup(
+      el,
+      [
+        ["open", file ? "eye" : "folder-open", file ? "Preview" : "Open folder"],
+        canEditInStudio(i) && [
+          "edit-doc",
+          "pencil",
+          i.accessRole === "editor" ? "Edit document" : "Open in viewer",
+        ],
+        file && ["download", "download", "Download"],
+        i.accessRole === "editor" && !i.sharedRoot && ["rename", "pencil", "Rename"],
+        i.sharedRoot && ["-"],
+        i.sharedRoot && ["leave-share", "log-out", "Leave share"],
+      ],
+      i.id,
+    );
+    return;
+  }
   popup(
     el,
     i.trashed
@@ -664,9 +767,10 @@ function more(el, i) {
             file ? "eye" : "folder-open",
             file ? "Preview" : "Open folder",
           ],
+          canEditInStudio(i) && ["edit-doc", "pencil", "Edit document"],
           file && i.shared && ["visit", "external-link", "Open public link"],
           file && i.shared && ["copy", "copy", "Copy link"],
-          file && ["share", "share-2", "Sharing & links"],
+          ["share", "share-2", file ? "Sharing & links" : "Share with people"],
           file &&
             isSite(i) &&
             data.domain &&
@@ -858,8 +962,25 @@ function moveDialog(ids) {
   );
 }
 function sharing(i, alias = false) {
+  const isFolder = i.kind === "folder";
+  const people = i.sharedWith || [];
+  const peopleRows = people.length
+    ? people
+        .map(
+          (p) =>
+            `<div class="line">${icon("user-round")}<span class="cut" style="flex:1">${esc(p.email)}</span><small class="muted">${p.role === "editor" ? "Can edit" : "Can view"}</small><button class="text danger" data-action="share-remove" data-email="${esc(p.email)}">Remove</button></div>`,
+        )
+        .join("")
+    : `<p class="muted">Not shared privately with anyone yet.</p>`;
+  const peopleBlock = alias
+    ? ""
+    : `<h3>Share privately with Whagons users</h3><p>Only signed-in Whagons Drive accounts you add here can access this ${isFolder ? "folder and its contents" : "item"}. No public link is created.</p><div class="line"><input class="field" id="share-email" name="share_email" type="email" placeholder="teammate@whagons.com" autocomplete="email" style="flex:1"><select class="field" id="share-role" name="share_role" style="width:auto"><option value="viewer">Can view</option><option value="editor">Can edit</option></select><button type="button" class="btn primary" data-action="share-add">Share</button></div>${peopleRows}`;
+
   const form =
-    isSite(i) && data.domain && (!data.domains || data.domains.length);
+    !isFolder &&
+    isSite(i) &&
+    data.domain &&
+    (!data.domains || data.domains.length);
   const aliasControl = data.domains
     ? `<select class="field" name="alias" id="alias"><option value="">No subdomain</option>${data.domains.map((name) => `<option value="${esc(name)}" ${name === i.alias ? "selected" : ""}>${esc(name + "." + data.domain)}</option>`).join("")}</select>`
     : `<input class="field" id="alias" name="alias" maxlength="63" placeholder="project" value="${esc(i.alias)}"><span>.${esc(data.domain)}</span>`;
@@ -870,15 +991,49 @@ function sharing(i, alias = false) {
     form && i.shared
       ? `<label for="alias">Subdomain</label><div class="line">${aliasControl}</div><small>Anyone can visit this address. Your original Pageup link will still work.${i.alias ? " Choose no subdomain to remove it." : ""}</small>`
       : "";
+  const publicBlock = isFolder
+    ? ""
+    : `${alias ? "" : "<hr><h3>Public link</h3>"}<div class="line">${access(i)}<button class="text" data-action="toggle-share">${i.shared ? "Make private" : "Share by link"}</button></div>${i.shared ? publicLink : "<p>Public link is off. Sharing by link lets anyone with the URL open this item.</p>"}${custom}`;
+
   dialog(
-    alias ? "Site subdomain" : "Sharing & links",
-    `<p>${esc(i.name)}</p><div class="line">${access(i)}<button class="text" data-action="toggle-share">${i.shared ? "Make private" : "Share by link"}</button></div>${i.shared ? publicLink : "<p>Only you can open this item. Sharing enables a public link anyone can use, including anyone with the previous link.</p>"}${custom}`,
+    alias
+      ? "Site subdomain"
+      : isFolder
+        ? "Share folder"
+        : "Sharing & links",
+    `<p><strong>${esc(i.name)}</strong></p>${peopleBlock}${publicBlock}`,
     custom ? "Save subdomain" : "",
     custom
       ? (f) =>
           edit("alias", [i.id], { alias: f.get("alias") }, "Subdomain updated")
       : null,
     i.id,
+  );
+}
+function desktopDialog() {
+  const ua = navigator.userAgent || "";
+  const preferred = /Mac/i.test(ua)
+    ? "macos"
+    : /Win/i.test(ua)
+      ? "windows"
+      : "linux";
+  const downloads = data.desktopDownloads || [];
+  const sorted = [...downloads].sort(
+    (a, b) =>
+      Number(b.platform.startsWith(preferred)) -
+      Number(a.platform.startsWith(preferred)),
+  );
+  const rows = sorted.length
+    ? sorted
+        .map(
+          (d, idx) =>
+            `<div class="line">${icon("laptop")}<div style="flex:1;min-width:0"><strong>${esc(d.label)}</strong><small class="muted" style="display:block">${esc(d.file)} · ${size(d.size)}</small></div><a class="btn ${idx === 0 ? "primary" : ""}" href="${esc(d.url)}" download="${esc(d.file)}">${icon("download")}Download</a></div>`,
+        )
+        .join("")
+    : `<p class="muted">Desktop installers for macOS, Windows, and Linux have not been published to this Drive bucket yet. Build from <code>desktop/</code> or run the <strong>Desktop Release</strong> GitHub workflow and upload to R2 <code>desktop/</code>.</p>`;
+  dialog(
+    "Whagons Drive Desktop",
+    `<p>Keep a real local folder on your Mac, Windows PC, or Linux desktop synced two-way with Whagons Drive — including your <strong>Shared with me</strong> folders.</p>${rows}<hr><h3>Quick setup</h3><p>1. Open <strong>Whagons Drive</strong> and click <strong>Sign in to Whagons Drive</strong>.<br>2. Click <strong>Link a local folder</strong> in the sidebar (e.g. <code>~/Whagons Drive</code>).<br>3. Enable <strong>Start sync on login</strong> to keep files synced in the background.</p>`,
   );
 }
 function download(i) {
@@ -929,7 +1084,7 @@ async function preview(i) {
 function account() {
   dialog(
     "Your account",
-    `<div class="line"><span class="avatar">${esc(data.email[0].toUpperCase())}</span><strong>${esc(data.email)}</strong></div><hr><h3>Passkeys</h3><p>Sign in with your fingerprint, face or device PIN.</p>${data.keys.map((k, n) => `<div class="line">${icon("fingerprint")}Passkey ${n + 1} · ${date(k.created)}<button class="text danger" data-action="remove-${n}">Remove</button></div>`).join("")}${act("register", "plus", "Add passkey")}<hr>${act("device", "laptop", "Connect a CLI device")}<footer>${act("logout", "log-out", "Sign out")}</footer>`,
+    `<div class="line"><span class="avatar">${esc(data.email[0].toUpperCase())}</span><strong>${esc(data.email)}</strong></div><hr><h3>Passkeys</h3><p>Sign in with your fingerprint, face or device PIN.</p>${data.keys.map((k, n) => `<div class="line">${icon("fingerprint")}Passkey ${n + 1} · ${date(k.created)}<button class="text danger" data-action="remove-${n}">Remove</button></div>`).join("")}${act("register", "plus", "Add passkey")}<hr><div class="line">${act("desktop", "download", "Desktop app")}${act("device", "laptop", "Connect CLI")}</div><footer>${act("logout", "log-out", "Sign out")}</footer>`,
   );
 }
 async function google() {
@@ -1280,6 +1435,7 @@ async function action(a, el) {
     return;
   }
   if (a === "account") return account();
+  if (a === "desktop") return desktopDialog();
   if (a === "device") return deviceDialog();
   if (["google", "login", "register"].includes(a)) {
     el.disabled = true;
@@ -1320,6 +1476,60 @@ async function action(a, el) {
     toast("Drive refreshed");
     return;
   }
+  if (a === "new-menu") {
+    return popup(el, [
+      ["new-docx", "file-text", "New Document (.docx)"],
+      ["new-xlsx", "file-spreadsheet", "New Spreadsheet (.xlsx)"],
+      ["new-pptx", "file-box", "New Presentation (.pptx)"],
+      ["new-md", "file-code", "New Note (.md)"],
+      ["-"],
+      ["folder", "folder-plus", "New folder"],
+      ["upload", "upload", "Upload files"],
+    ]);
+  }
+  if (a.startsWith("new-")) {
+    const kind = a.slice(4);
+    const defaults = {
+      docx: ["New Document", "Untitled document"],
+      xlsx: ["New Spreadsheet", "Untitled spreadsheet"],
+      pptx: ["New Presentation", "Untitled presentation"],
+      md: ["New Note", "Untitled note"],
+    }[kind];
+    if (!defaults) return;
+    return dialog(
+      defaults[0],
+      `<label for="doc-name">Name</label><input class="field" id="doc-name" name="name" required maxlength="160" value="${esc(defaults[1])}">`,
+      "Create",
+      async (f) => {
+        const created = await api("/api/office/create", {
+          kind,
+          name: f.get("name"),
+          parent: folder || "",
+        });
+        await refresh();
+        const createdItem = items.get(created.id);
+        if (createdItem) {
+          await openStudio({
+            item: createdItem,
+            craftApps: data.craftApps || [],
+            api,
+            refresh,
+            toast,
+          });
+        }
+      },
+    );
+  }
+  if (a === "edit-doc" && i) {
+    await openStudio({
+      item: i,
+      craftApps: data.craftApps || [],
+      api,
+      refresh,
+      toast,
+    });
+    return;
+  }
   if (a === "folder") {
     document.body.classList.remove("nav-open");
     return nameDialog();
@@ -1340,7 +1550,15 @@ async function action(a, el) {
   if (a === "more") return more(el, i);
   if (a === "open") {
     if (i.kind === "folder") location.hash = id;
-    else await preview(i);
+    else if (autoOpenInStudio(i)) {
+      await openStudio({
+        item: i,
+        craftApps: data.craftApps || [],
+        api,
+        refresh,
+        toast,
+      });
+    } else await preview(i);
     return;
   }
   if (a === "visit") {
@@ -1364,6 +1582,39 @@ async function action(a, el) {
   }
   if (a === "download") return download(i);
   if (a === "share" || a === "alias") return sharing(i, a === "alias");
+  if (a === "share-add") {
+    const emailInput = $("#share-email");
+    const roleSelect = $("#share-role");
+    const email = emailInput?.value.trim() || "";
+    const role = roleSelect?.value || "viewer";
+    if (!email) {
+      error(new Error("Enter a teammate's email address."));
+      return;
+    }
+    el.disabled = true;
+    try {
+      await api("/api/shares/add", { item: id, email, role });
+      await refresh();
+      toast(`Shared with ${email}`);
+      sharing(items.get(id));
+    } finally {
+      el.disabled = false;
+    }
+    return;
+  }
+  if (a === "share-remove") {
+    const email = el.dataset.email || "";
+    await api("/api/shares/remove", { item: id, email });
+    await refresh();
+    toast(`Removed ${email}`);
+    return sharing(items.get(id));
+  }
+  if (a === "leave-share") {
+    await api("/api/shares/remove", { item: id });
+    await refresh();
+    toast("Removed from Shared with me");
+    return;
+  }
   if (a === "toggle-share") {
     await edit(
       "share",

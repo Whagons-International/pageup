@@ -1,0 +1,5 @@
+[toolchain]
+# gpui-fast-macros 0.1.20 uses str::trim_prefix (stable since 1.100).
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

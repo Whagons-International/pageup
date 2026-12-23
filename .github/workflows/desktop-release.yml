@@ -1,0 +1,85 @@
+name: Desktop Release (macOS, Linux, Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. 0.2.0)"
+        required: true
+        default: "0.2.0"
+  push:
+    tags:
+      - "desktop-v*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            arch: arm64
+            target: aarch64-apple-darwin
+          - os: macos-13
+            arch: x86_64
+            target: x86_64-apple-darwin
+          - os: ubuntu-24.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+          - os: windows-2022
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev pkg-config
+
+      - name: Install Rust toolchain (1.100.1)
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Build macOS app and DMG
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          chmod +x packaging/macos/build-app.sh
+          ./packaging/macos/build-app.sh dist/macos
+
+      - name: Build Linux release tarball
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          cargo build --release -p cubby --bin whagons-drive
+          mkdir -p dist/linux/whagons-drive
+          cp target/release/whagons-drive dist/linux/whagons-drive/
+          cp packaging/linux/cubby.svg dist/linux/whagons-drive/whagons-drive.svg
+          cp packaging/linux/install.sh dist/linux/whagons-drive/install.sh
+          tar -C dist/linux -czf dist/linux/whagons-drive-linux-x64.tar.gz whagons-drive
+
+      - name: Build Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          ./packaging/windows/build-zip.ps1 -Version "$env:VERSION"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whagons-drive-${{ runner.os }}-${{ matrix.arch }}
+          path: desktop/dist/**

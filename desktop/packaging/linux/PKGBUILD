@@ -1,0 +1,36 @@
+# Maintainer: Gabriel
+# Build from a local checkout:  cd packaging && CUBBY_SERVER=https://cubby.example.com makepkg -s
+# Install the result on any Arch/Omarchy machine:  sudo pacman -U cubby-*.pkg.tar.zst
+# With CUBBY_SERVER set, the package carries /etc/cubby/config.toml so the app needs no per-user setup.
+pkgname=cubby
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Simple file explorer for family files stored in S3-compatible storage"
+arch=('x86_64')
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'xdg-utils' 'xdg-desktop-portal')
+optdepends=('xdg-desktop-portal-gtk: file picker for Upload' 'xdg-desktop-portal-hyprland: portal backend on Hyprland')
+makedepends=('rustup' 'git')
+options=('!lto' '!debug')
+source=()
+backup=('etc/cubby/config.toml')
+
+_src() { realpath "$startdir/.."; }
+
+build() {
+  cd "$(_src)"
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
+  cargo build --release --locked -p cubby
+}
+
+package() {
+  cd "$(_src)"
+  install -Dm755 "${CARGO_TARGET_DIR:-$srcdir/target}/release/cubby" "$pkgdir/usr/bin/cubby"
+  install -Dm644 packaging/cubby.desktop "$pkgdir/usr/share/applications/cubby.desktop"
+  install -Dm644 packaging/cubby.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/cubby.svg"
+  if [ -n "${CUBBY_SERVER:-}" ]; then
+    install -dm755 "$pkgdir/etc/cubby"
+    printf 'server_url = "%s"\n' "$CUBBY_SERVER" > "$pkgdir/etc/cubby/config.toml"
+    chmod 644 "$pkgdir/etc/cubby/config.toml"
+  fi
+}

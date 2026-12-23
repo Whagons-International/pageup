@@ -25,21 +25,87 @@ import { thumb, uploadThumb, warmThumb } from "./thumbs";
 import { session, auth, keys, type VerifyGoogle } from "./auth";
 import { organize, suggestLimit } from "./organize";
 import { connectDevice } from "./devices";
+import { cubby } from "./cubby";
+import {
+  authorizeItem,
+  listOutgoingShares,
+  listSharedWithMe,
+  shareEndpoints,
+} from "./shares";
+import { craftStatus, craftStatusRoute, serveCraft } from "./craft";
+import { officeCreate, officeOpen, officeSave, updateBinary } from "./office";
 
 const maxDriveFile = 5 * 1024 ** 3,
   partBytes = 16 << 20;
+const DESKTOP_ARTIFACTS: Array<{
+  platform: "macos-arm64" | "macos-x64" | "windows-x64" | "linux-x64";
+  label: string;
+  file: string;
+}> = [
+  {
+    platform: "macos-arm64",
+    label: "macOS (Apple Silicon)",
+    file: "whagons-drive-macos-arm64.dmg",
+  },
+  {
+    platform: "macos-x64",
+    label: "macOS (Intel)",
+    file: "whagons-drive-macos-x64.dmg",
+  },
+  {
+    platform: "windows-x64",
+    label: "Windows (64-bit)",
+    file: "whagons-drive-windows-x64.zip",
+  },
+  {
+    platform: "linux-x64",
+    label: "Linux (x86_64)",
+    file: "whagons-drive-linux-x64.tar.gz",
+  },
+];
+
+const desktopFilePattern =
+  /^whagons-drive-(?:macos-(?:arm64|x64)\.dmg|windows-x64\.zip|linux-x64\.tar\.gz)$/;
+
+async function listDesktopDownloads(e: Env) {
+  const listed = await e.BUCKET.list({ prefix: "desktop/" });
+  const byKey = new Map(listed.objects.map((o) => [o.key, o]));
+  return DESKTOP_ARTIFACTS.flatMap((a) => {
+    const obj = byKey.get("desktop/" + a.file);
+    if (!obj) return [];
+    return [
+      {
+        platform: a.platform,
+        label: a.label,
+        file: a.file,
+        size: obj.size,
+        url: "/downloads/desktop/" + a.file,
+      },
+    ];
+  });
+}
+
 async function list(e: Env, u: Account) {
-  const [rows, passkeys, domains, archive] = await Promise.all([
-    all<Item>(
-      e,
-      `SELECT id,kind,name,original,type,size,updated,revision,parent,color,alias,star,shared,trashed,thumb
-      FROM items WHERE account=? ORDER BY updated DESC`,
-      u.id,
-    ),
-    keys(e, u.id),
-    all<{ label: string }>(e, "SELECT label FROM domains ORDER BY label"),
-    sql(e, "SELECT id FROM items WHERE account=? AND kind='folder' AND owner='system:pr-artifacts' AND trashed=0 AND parent=''", u.id).first<{id:string}>(),
-  ]);
+  const [rows, passkeys, domains, archive, outgoing, sharedWithMe, desktopDownloads, craft] =
+    await Promise.all([
+      all<Item>(
+        e,
+        `SELECT id,kind,name,original,type,size,updated,revision,parent,color,alias,star,shared,trashed,thumb
+        FROM items WHERE account=? ORDER BY updated DESC`,
+        u.id,
+      ),
+      keys(e, u.id),
+      all<{ label: string }>(e, "SELECT label FROM domains ORDER BY label"),
+      sql(
+        e,
+        "SELECT id FROM items WHERE account=? AND kind='folder' AND owner='system:pr-artifacts' AND trashed=0 AND parent=''",
+        u.id,
+      ).first<{ id: string }>(),
+      listOutgoingShares(e, u),
+      listSharedWithMe(e, u),
+      listDesktopDownloads(e),
+      craftStatus(e),
+    ]);
   const items = rows.map((i) => ({
     ...i,
     star: !!i.star,
@@ -47,9 +113,35 @@ async function list(e: Env, u: Account) {
     trashed: !!i.trashed,
     thumb: !!i.thumb,
     url: visible(i) ? itemURL(e, i) : undefined,
+    sharedWith: outgoing.get(i.id) || [],
+  }));
+  const sharedItems = sharedWithMe.map((s) => ({
+    id: s.item.id,
+    kind: s.item.kind,
+    name: s.item.name,
+    original: s.item.original,
+    type: s.item.type,
+    size: s.item.size,
+    updated: s.item.updated,
+    revision: s.item.revision,
+    parent: s.viewParent,
+    color: s.item.color,
+    alias: s.item.alias,
+    star: false,
+    shared: !!s.item.shared,
+    trashed: false,
+    thumb: !!s.item.thumb,
+    url: visible(s.item) ? itemURL(e, s.item) : undefined,
+    sharedWithMe: true,
+    sharedRoot: s.sharedRoot,
+    accessRole: s.role,
+    ownerEmail: s.ownerEmail,
   }));
   return json({
     items,
+    sharedItems,
+    desktopDownloads,
+    craftApps: craft.apps,
     archive: archive?.id,
     email: u.email,
     keys: passkeys,
@@ -70,12 +162,14 @@ function folder(
   parent: string,
   name: string,
   color: string,
+  owner = "",
 ) {
   return sql(
     e,
-    `INSERT INTO items(id,account,kind,parent,name,color,updated) VALUES (?,?,'folder',?,?,?,?)`,
+    `INSERT INTO items(id,account,owner,kind,parent,name,color,updated) VALUES (?,?,?,'folder',?,?,?,?)`,
     id,
     account,
+    owner,
     parent,
     name,
     color,
@@ -93,6 +187,7 @@ async function folders(r: Request, e: Env, u: Account) {
       paths.length &&
       paths.length <= 500,
   );
+  const target = await destination(e, u, parent);
   const ids = new Map([["", parent]]),
     queries: D1PreparedStatement[] = [];
   for (const path of paths) {
@@ -106,7 +201,17 @@ async function folders(r: Request, e: Env, u: Account) {
       check(ids.size <= 500, 400, "Upload up to 500 folders at a time.");
       const id = "d-" + uuid();
       ids.set(current, id);
-      queries.push(folder(e, u.id, id, dest, name, "blue"));
+      queries.push(
+        folder(
+          e,
+          target.targetAccount,
+          id,
+          dest,
+          name,
+          "blue",
+          target.targetAccount === u.id ? "" : target.ownerTag,
+        ),
+      );
     }
   }
   await e.DB.batch(queries);
@@ -149,7 +254,16 @@ async function edit(r: Request, e: Env, u: Account) {
     ].includes(color)
       ? color
       : "blue";
-    await folder(e, u.id, "d-" + uuid(), parent, name.trim(), tone).run();
+    const target = await destination(e, u, parent);
+    await folder(
+      e,
+      target.targetAccount,
+      "d-" + uuid(),
+      parent,
+      name.trim(),
+      tone,
+      target.targetAccount === u.id ? "" : target.ownerTag,
+    ).run();
     return ok();
   }
   check(
@@ -159,6 +273,29 @@ async function edit(r: Request, e: Env, u: Account) {
       ids.every((v) => typeof v === "string") &&
       new Set(ids).size === ids.length,
   );
+  if (action === "rename" && ids.length === 1) {
+    const { item, role } = await authorizeItem(e, u, ids[0], "editor");
+    check(!item.trashed, 409, "Restore this item first.");
+    if (role !== "owner") {
+      // Non-owners can rename items inside a shared folder they can edit,
+      // but cannot rename a shared root item directly shared with them.
+      check(
+        item.parent !== "",
+        403,
+        "Only the owner can rename a shared root item.",
+      );
+      await authorizeItem(e, u, item.parent, "editor");
+    }
+    const res = await sql(
+      e,
+      "UPDATE items SET name=? WHERE id=? AND account=? AND trashed=0",
+      name.trim(),
+      item.id,
+      item.account,
+    ).run();
+    check(res.meta.changes === 1, 409, "Item changed. Refresh your drive.");
+    return ok();
+  }
   const selection = JSON.stringify(ids);
   const rows = await all<Item>(
     e,
@@ -245,18 +382,19 @@ async function edit(r: Request, e: Env, u: Account) {
   return ok();
 }
 async function destination(e: Env, u: Account, parent: string) {
-  check(
-    typeof parent === "string" &&
-      (!parent ||
-        (await sql(
-          e,
-          "SELECT id FROM items WHERE id=? AND account=? AND kind='folder' AND trashed=0",
-          parent,
-          u.id,
-        ).first())),
-    400,
-    "Choose an existing folder.",
-  );
+  check(typeof parent === "string", 400, "Choose an existing folder.");
+  if (!parent) {
+    return { targetAccount: u.id, ownerTag: "web:" + u.id };
+  }
+  const { item } = await authorizeItem(e, u, parent, "editor").catch((err) => {
+    if (err instanceof HttpError && err.status === 403) throw err;
+    throw new HttpError(409, "Choose an existing folder.");
+  });
+  check(item.kind === "folder" && !item.trashed, 400, "Choose an existing folder.");
+  return {
+    targetAccount: item.account,
+    ownerTag: item.account === u.id ? "web:" + u.id : "shared:" + u.id,
+  };
 }
 async function upload(
   r: Request,
@@ -273,14 +411,14 @@ async function upload(
     400,
     "Choose a file, page or site.",
   );
-  await destination(e, u, parent);
+  const target = await destination(e, u, parent);
   const id = uuid();
   const i = entry(
     (kind === "file" ? "f-" : "p-") + id,
     kind,
     name,
-    u.id,
-    "web:" + u.id,
+    target.targetAccount,
+    target.ownerTag,
     parent,
   );
   const b = await bytes(
@@ -321,13 +459,13 @@ async function multipart(
         size > partBytes &&
         size <= maxDriveFile,
     );
-    await destination(e, u, parent);
+    const target = await destination(e, u, parent);
     const item = entry(
       "f-" + uuid(),
       "file",
       name,
-      u.id,
-      "web:" + u.id,
+      target.targetAccount,
+      target.ownerTag,
       parent,
     );
     item.size = size;
@@ -406,12 +544,15 @@ export async function drive(
   ctx?: ExecutionContext,
 ) {
   const path = url.pathname;
+  if (path.startsWith("/cubby/")) return cubby(r, e, url, ctx);
+  if (path.startsWith("/_craft/")) return serveCraft(r, e, path);
   if (["GET", "HEAD"].includes(r.method)) {
     if (
       [
         "/",
         "/auth",
         "/drive.js",
+        "/studio.js",
         "/drive.css",
         "/theme.js",
         "/logo.svg",
@@ -440,27 +581,56 @@ export async function drive(
     }
     const u = await session(r, e);
     if (path === "/api/library") return list(e, u);
+    if (path === "/api/craft/status") return craftStatusRoute(r, e);
+    if (path.startsWith("/api/office/open/")) {
+      return officeOpen(e, u, path.slice("/api/office/open/".length));
+    }
+    if (path.startsWith("/downloads/desktop/")) {
+      const file = path.slice("/downloads/desktop/".length);
+      check(desktopFilePattern.test(file), 404, "Not found.");
+      const asset = found(await e.BUCKET.get("desktop/" + file));
+      return new Response(r.method === "GET" ? asset.body : null, {
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(asset.size),
+          "Content-Disposition": `attachment; filename="${file}"`,
+          "Cache-Control": "private, no-store, no-transform",
+        },
+      });
+    }
     if (path.startsWith("/content/")) {
-      const i = found(
-        await sql(
-          e,
-          "SELECT * FROM items WHERE id=? AND account=? AND trashed=0",
-          path.slice(9),
-          u.id,
-        ).first<Item>(),
+      const { item: i, role } = await authorizeItem(
+        e,
+        u,
+        path.slice(9),
+        "viewer",
       );
-      return content(r, e, i, true);
+      check(!i.trashed, 404, "Not found.");
+      const res = await content(r, e, i, true);
+      if (role !== "owner") {
+        // Never allow long-lived browser caching on shared items so access
+        // revocation takes effect immediately.
+        const h = new Headers(res.headers);
+        h.set("Cache-Control", "private, no-store, no-transform");
+        return new Response(res.body, { status: res.status, headers: h });
+      }
+      return res;
     }
     if (path.startsWith("/thumb/")) {
-      const i = found(
-        await sql(
-          e,
-          "SELECT * FROM items WHERE id=? AND account=? AND trashed=0",
-          path.slice(7),
-          u.id,
-        ).first<Item>(),
+      const { item: i, role } = await authorizeItem(
+        e,
+        u,
+        path.slice(7),
+        "viewer",
       );
-      return thumb(r, e, i, ctx);
+      check(!i.trashed, 404, "Not found.");
+      const res = await thumb(r, e, i, ctx);
+      if (role !== "owner") {
+        const h = new Headers(res.headers);
+        h.set("Cache-Control", "private, no-store, no-transform");
+        return new Response(res.body, { status: res.status, headers: h });
+      }
+      return res;
     }
   }
   check(
@@ -473,6 +643,16 @@ export async function drive(
   if (path.startsWith("/auth/")) return auth(r, e, path, verify);
   const u = await session(r, e);
   if (path === "/api/device") return connectDevice(r, e, u);
+  if (path.startsWith("/api/shares/")) return shareEndpoints(r, e, u, path);
+  if (path === "/api/office/create") {
+    return officeCreate(r, e, u, destination, ctx);
+  }
+  if (path.startsWith("/api/office/save/")) {
+    return officeSave(r, e, u, path.slice("/api/office/save/".length), ctx);
+  }
+  if (path.startsWith("/api/update/")) {
+    return updateBinary(r, e, u, path.slice("/api/update/".length), ctx);
+  }
   if (path.startsWith("/api/organize/")) return organize(r, e, u, path);
   if (path === "/api/edit") return edit(r, e, u);
   if (path === "/api/folders") return folders(r, e, u);

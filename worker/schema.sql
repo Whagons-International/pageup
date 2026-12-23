@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS pairing (
   status TEXT NOT NULL DEFAULT 'pending', email TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pairing_expiry ON pairing(expires);
+CREATE TABLE IF NOT EXISTS shares (
+  item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  recipient TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('viewer','editor')),
+  granted_by TEXT NOT NULL REFERENCES accounts(id),
+  created TEXT NOT NULL,
+  PRIMARY KEY (item, recipient)
+);
+CREATE INDEX IF NOT EXISTS shares_recipient ON shares(recipient);
 CREATE TRIGGER IF NOT EXISTS insert_parent BEFORE INSERT ON items
 WHEN NEW.parent!='' AND NOT EXISTS (
   SELECT 1 FROM items WHERE id=NEW.parent AND kind='folder' AND account=NEW.account AND trashed=0
