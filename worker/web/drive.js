@@ -599,28 +599,30 @@ const star = (i) =>
         );
 const access = (i) => {
   if (i.sharedWithMe) {
-    return `<span class="access live">${icon("user-round")}${esc(i.ownerEmail)} · ${i.accessRole === "editor" ? "Editor" : "Viewer"}</span>`;
+    return `<span class="access live" title="${esc("Shared by " + i.ownerEmail)}">${icon("user-round")}${i.accessRole === "editor" ? "Can edit" : "Can view"}</span>`;
   }
   const people = i.sharedWith?.length || 0;
   if (i.shared) {
     return `<span class="access live">${icon("link-2")}Anyone with link${people ? ` (+${people})` : ""}</span>`;
   }
   if (people) {
-    return `<span class="access live">${icon("user-round")}Shared with ${people} ${people === 1 ? "person" : "people"}</span>`;
+    return `<span class="access live">${icon("user-round")}Shared (${people})</span>`;
   }
   return `<span class="access">${icon("lock-keyhole")}Private</span>`;
 };
 function label(i, grid = false) {
-  const info = i.alias
-    ? i.alias + "." + data.domain
-    : search.value || (!folder && i.parent)
-      ? locationName(i.parent)
-      : grid || mobile.matches
-        ? size(i.size) +
-          " · " +
-          date(i.updated) +
-          (mobile.matches ? (i.shared ? " · Shared" : " · Private") : "")
-        : "";
+  const info = i.sharedWithMe
+    ? "Shared by " + i.ownerEmail
+    : i.alias
+      ? i.alias + "." + data.domain
+      : search.value || (!folder && i.parent)
+        ? locationName(i.parent)
+        : grid || mobile.matches
+          ? size(i.size) +
+            " · " +
+            date(i.updated) +
+            (mobile.matches ? (i.shared ? " · Shared" : " · Private") : "")
+          : "";
   return `<button data-action="${i.trashed ? "restore" : "open"}" class="open" title="${esc(i.name)}"><strong class="cut">${esc(i.name)}</strong>${info ? `<small class="cut">${esc(info)}</small>` : ""}</button>`;
 }
 // Mount fallback iframes only close to the viewport when a site thumbnail

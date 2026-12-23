@@ -62,7 +62,8 @@ button,
 select {
   cursor: pointer;
 }
-button {
+button,
+a.btn {
   border: 0;
   background: none;
   padding: 0;
@@ -1800,6 +1801,13 @@ body.studio-open {
 }
 #studio.presenting .slide-present-bar {
   display: flex;
+}
+.access {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .danger-text {
   color: var(--danger);
