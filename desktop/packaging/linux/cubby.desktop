@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cubby
+GenericName=Cloud files
+Comment=Your family's files, safe in one place
+Exec=cubby
+Icon=cubby
+Terminal=false
+Categories=Utility;FileManager;Network;
+StartupWMClass=cubby
+Keywords=files;cloud;storage;dropbox;

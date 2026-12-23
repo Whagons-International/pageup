@@ -119,12 +119,18 @@
             <div id="location"></div>
             <div class="actions">
               <button
+                data-action="new-menu"
+                class="btn primary"
+                aria-label="New document or file"
+              >
+                <i data-icon="plus"></i><span>New</span></button
+              ><button
                 data-action="folder"
                 class="btn"
                 aria-label="Create folder"
               >
                 <i data-icon="folder-plus"></i><span>New folder</span></button
-              ><button class="btn primary" data-action="upload">
+              ><button class="btn" data-action="upload">
                 <i data-icon="upload"></i>Upload
               </button>
             </div>
@@ -147,6 +153,7 @@
       </div>
     </div>
     <div id="menu" popover="auto"></div>
+    <section id="studio" hidden aria-label="Document editor"></section>
     <dialog></dialog>
     <div id="toast" role="status" hidden></div>
     <section id="progress" hidden aria-live="polite"></section>

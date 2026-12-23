@@ -10,4 +10,5 @@
 /worker/.dev.vars*
 /worker/dist/
 /worker/.env*
+/desktop/target/
 __pycache__/
