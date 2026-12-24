@@ -20,9 +20,9 @@ import {
   visible,
   HttpError,
 } from "./core";
-import { content, entry, store, publish, title } from "./content";
+import { content, entry, store, storeStream, publish, title } from "./content";
 import { thumb, uploadThumb, warmThumb } from "./thumbs";
-import { session, auth, keys, type VerifyGoogle } from "./auth";
+import { session, sessionCookie, auth, keys, type VerifyGoogle } from "./auth";
 import { organize, suggestLimit } from "./organize";
 import { connectDevice } from "./devices";
 import { cubby } from "./cubby";
@@ -36,7 +36,9 @@ import { craftStatus, craftStatusRoute, serveCraft } from "./craft";
 import { officeCreate, officeOpen, officeSave, updateBinary } from "./office";
 
 const maxDriveFile = 5 * 1024 ** 3,
-  partBytes = 16 << 20;
+  partBytes = 8 << 20,
+  minPartBytes = 5 << 20,
+  maxSingleUpload = 16 << 20;
 const DESKTOP_ARTIFACTS: Array<{
   platform: "macos-arm64" | "macos-x64" | "windows-x64" | "linux-x64";
   label: string;
@@ -421,9 +423,27 @@ async function upload(
     target.ownerTag,
     parent,
   );
+  if (kind === "file" && r.body) {
+    const rawLen = r.headers.get("Content-Length");
+    if (rawLen != null && /^\d+$/.test(rawLen.trim())) {
+      const len = Number(rawLen);
+      check(
+        Number.isSafeInteger(len) && len >= 0 && len <= maxSingleUpload,
+        413,
+        "Upload exceeds the size limit.",
+      );
+      if (len > 0) {
+        const saved = await storeStream(e, i, r.body, len);
+        warmThumb(e, saved, ctx);
+        return json({ id }, 201);
+      }
+    }
+  }
   const b = await bytes(
     r,
-    kind === "file" ? partBytes : MAX_PAGE + (kind === "site" ? 1 << 20 : 0),
+    kind === "file"
+      ? maxSingleUpload
+      : MAX_PAGE + (kind === "site" ? 1 << 20 : 0),
   );
   if (kind !== "file") {
     check(
@@ -438,7 +458,44 @@ async function upload(
   warmThumb(e, saved, ctx, kind === "file" ? undefined : b);
   return json({ id }, 201);
 }
-type Pending = { item: Item; uploadId: string };
+type Pending = { item: Item; uploadId: string; partBytes?: number };
+async function multipartPut(r: Request, e: Env, url: URL) {
+  const sess = sessionCookie(r, e);
+  check(sess, 401, "Sign in to view your drive.");
+  const id = url.searchParams.get("id");
+  const n = Number(url.searchParams.get("part"));
+  check(id && Number.isInteger(n) && n > 0 && r.body);
+  const now = Date.now();
+  const row = await sql(
+    e,
+    `SELECT t.data, s.account AS sess_account
+     FROM tokens s
+     JOIN accounts a ON a.id = s.account
+     LEFT JOIN tokens t
+       ON t.id = ? AND t.kind = 'upload' AND t.account = s.account AND t.expires > ?
+     WHERE s.id = ? AND s.kind = 'session' AND s.expires > ? AND a.enabled = 1`,
+    id,
+    now,
+    await digest(sess),
+    now,
+  ).first<{ data: string | null; sess_account: string }>();
+  check(row, 401, "Sign in to view your drive.");
+  check(row.data != null, 404, "Not found.");
+  const { item, uploadId, partBytes: savedPartBytes }: Pending = JSON.parse(
+    row.data,
+  );
+  const chunkSize = savedPartBytes || partBytes;
+  const count = Math.ceil(item.size / chunkSize);
+  check(n <= count);
+  const expected = Math.min(chunkSize, item.size - (n - 1) * chunkSize);
+  check(
+    Number(r.headers.get("Content-Length")) === expected,
+    400,
+    "Incomplete upload part.",
+  );
+  const m = e.BUCKET.resumeMultipartUpload(item.blob, uploadId);
+  return json(await m.uploadPart(n, r.body));
+}
 async function multipart(
   r: Request,
   e: Env,
@@ -452,11 +509,24 @@ async function multipart(
       parent = "",
       name,
       size,
-    } = await input<{ parent: string; name: string; size: number }>(r);
+      partSize: requestedPartSize,
+    } = await input<{
+      parent: string;
+      name: string;
+      size: number;
+      partSize?: number;
+    }>(r);
+    const chunkSize =
+      typeof requestedPartSize === "number" &&
+      Number.isSafeInteger(requestedPartSize) &&
+      requestedPartSize >= minPartBytes &&
+      requestedPartSize <= maxSingleUpload
+        ? requestedPartSize
+        : partBytes;
     check(
       fileName(name) &&
         Number.isSafeInteger(size) &&
-        size > partBytes &&
+        size > minPartBytes &&
         size <= maxDriveFile,
     );
     const target = await destination(e, u, parent);
@@ -478,11 +548,11 @@ async function multipart(
       "INSERT INTO tokens(id,kind,account,data,created,expires) VALUES (?,'upload',?,?,?,?)",
       id,
       u.id,
-      JSON.stringify({ item, uploadId: m.uploadId }),
+      JSON.stringify({ item, uploadId: m.uploadId, partBytes: chunkSize }),
       Date.now(),
       Date.now() + 86400000,
     ).run();
-    return json({ id, itemId: item.id });
+    return json({ id, itemId: item.id, partBytes: chunkSize });
   }
   const id = url.searchParams.get("id");
   const row = found(
@@ -494,13 +564,16 @@ async function multipart(
       Date.now(),
     ).first<{ data: string }>(),
   );
-  const { item, uploadId }: Pending = JSON.parse(row.data);
+  const { item, uploadId, partBytes: savedPartBytes }: Pending = JSON.parse(
+    row.data,
+  );
+  const chunkSize = savedPartBytes || partBytes;
   const m = e.BUCKET.resumeMultipartUpload(item.blob, uploadId);
-  const count = Math.ceil(item.size / partBytes);
+  const count = Math.ceil(item.size / chunkSize);
   if (action === "put") {
     const n = Number(url.searchParams.get("part"));
     check(Number.isInteger(n) && n > 0 && n <= count && r.body);
-    const expected = Math.min(partBytes, item.size - (n - 1) * partBytes);
+    const expected = Math.min(chunkSize, item.size - (n - 1) * chunkSize);
     check(
       Number(r.headers.get("Content-Length")) === expected,
       400,
@@ -638,9 +711,10 @@ export async function drive(
       r.headers.get("Origin") === e.DRIVE_URL &&
       r.headers.get("X-Pageup-Drive") === "1",
     403,
-    "Open Pageup on the drive domain.",
+    "Open Whagons Drive on the drive domain.",
   );
   if (path.startsWith("/auth/")) return auth(r, e, path, verify);
+  if (path === "/api/parts/put") return multipartPut(r, e, url);
   const u = await session(r, e);
   if (path === "/api/device") return connectDevice(r, e, u);
   if (path.startsWith("/api/shares/")) return shareEndpoints(r, e, u, path);

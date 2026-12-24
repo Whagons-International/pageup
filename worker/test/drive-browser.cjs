@@ -284,6 +284,20 @@ const { chromium } = require("playwright"),
       .waitFor();
     await b("Close").click();
     await page.locator("#search").fill("");
+    assert.match(await page.title(), /Whagons Drive/);
+    assert.match(await page.locator("#sidebar .brand").innerText(), /Whagons Drive/);
+    // Verify video preview cleans up <video> playback and DOM when modal closes.
+    await page.locator(".row").getByText("Product walkthrough.mp4").click();
+    await page.locator("dialog video").waitFor();
+    await b("Close").click();
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("dialog video").count(), 0);
+    assert.equal(await page.evaluate(() => document.querySelector("dialog").children.length), 0);
+    await page.locator(".row").getByText("Product walkthrough.mp4").click();
+    await page.locator("dialog video").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("dialog").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("dialog video").count(), 0);
     await b("Upload").click();
     const picker = page.waitForEvent("filechooser");
     await b("Files or HTML pages").click();

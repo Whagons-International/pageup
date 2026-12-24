@@ -16,7 +16,7 @@ import {
   sql,
   uuid,
 } from "./core";
-import { content, entry, publish, store } from "./content";
+import { content, entry, publish, store, storeStream } from "./content";
 import { session } from "./auth";
 import { thumbKey, warmThumb } from "./thumbs";
 import { authorizeItem, listSharedWithMe, type AccessRole } from "./shares";
@@ -782,10 +782,136 @@ async function apiTree(e: Env, u: Account, url: URL) {
   return cubbyJson({ root: rootId, entries });
 }
 
+async function findOwnedChild(
+  e: Env,
+  account: string,
+  parentId: string,
+  name: string,
+  excludeArchiveRoot: boolean,
+): Promise<Item | null> {
+  return sql(
+    e,
+    excludeArchiveRoot
+      ? `SELECT * FROM items
+         WHERE account = ? AND parent = ? AND name = ? AND trashed = 0
+           AND kind IN ('file', 'folder') AND owner != 'system:pr-artifacts'
+         ORDER BY updated DESC, id ASC LIMIT 1`
+      : `SELECT * FROM items
+         WHERE account = ? AND parent = ? AND name = ? AND trashed = 0
+           AND kind IN ('file', 'folder')
+         ORDER BY updated DESC, id ASC LIMIT 1`,
+    account,
+    parentId,
+    name,
+  ).first<Item>();
+}
+
+async function resolveOwnedRootParent(
+  e: Env,
+  u: Account,
+  rootId: string,
+): Promise<{ rootParent: string; excludeArchiveAtRoot: boolean }> {
+  if (rootId === "my-drive") {
+    return { rootParent: "", excludeArchiveAtRoot: true };
+  }
+  if (rootId === "pr-artifacts") {
+    const archive = await sql(
+      e,
+      `SELECT id FROM items
+       WHERE account = ? AND kind = 'folder' AND owner = 'system:pr-artifacts'
+         AND trashed = 0 AND parent = ''`,
+      u.id,
+    ).first<{ id: string }>();
+    if (!archive) cubbyFail(404, "not_found", "That place was not found");
+    return { rootParent: archive.id, excludeArchiveAtRoot: false };
+  }
+  cubbyFail(404, "not_found", "That place was not found");
+}
+
+async function ensureOwnedFolderPathFast(
+  e: Env,
+  u: Account,
+  rootId: string,
+  folderPath: string,
+): Promise<{ folderId: string; ownerAccount: string }> {
+  const { rootParent, excludeArchiveAtRoot } = await resolveOwnedRootParent(
+    e,
+    u,
+    rootId,
+  );
+  if (!folderPath) return { folderId: rootParent, ownerAccount: u.id };
+  let parentId = rootParent;
+  const segments = folderPath.split("/");
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const existing = await findOwnedChild(
+      e,
+      u.id,
+      parentId,
+      seg,
+      excludeArchiveAtRoot && parentId === "",
+    );
+    if (existing) {
+      if (existing.kind !== "folder") {
+        cubbyFail(409, "exists", `"${seg}" already exists`);
+      }
+      parentId = existing.id;
+      continue;
+    }
+    const id = "d-" + uuid();
+    const now = iso();
+    await sql(
+      e,
+      `INSERT INTO items(id,account,owner,kind,parent,name,color,updated)
+       VALUES (?,?,?,'folder',?,?,'blue',?)`,
+      id,
+      u.id,
+      "cubby:" + u.id,
+      parentId,
+      seg,
+      now,
+    ).run();
+    parentId = id;
+  }
+  return { folderId: parentId, ownerAccount: u.id };
+}
+
 async function apiMkdir(r: Request, e: Env, u: Account) {
   const body = await input<{ root: string; path: string }>(r, 16384);
-  const view = await loadRoot(e, u, body.root || "");
+  const rootId = body.root || "";
   const path = cleanItemPath(body.path || "");
+  if (rootId === "my-drive" || rootId === "pr-artifacts") {
+    const [parentPath, name] = splitParent(path);
+    const { folderId: parentId } = await ensureOwnedFolderPathFast(
+      e,
+      u,
+      rootId,
+      parentPath,
+    );
+    const existing = await findOwnedChild(
+      e,
+      u.id,
+      parentId,
+      name,
+      rootId === "my-drive" && parentId === "",
+    );
+    if (existing) {
+      cubbyFail(409, "exists", `"${name}" already exists`);
+    }
+    await sql(
+      e,
+      `INSERT INTO items(id,account,owner,kind,parent,name,color,updated)
+       VALUES (?,?,?,'folder',?,?,'blue',?)`,
+      "d-" + uuid(),
+      u.id,
+      "cubby:" + u.id,
+      parentId,
+      name,
+      iso(),
+    ).run();
+    return cubbyJson({ ok: true });
+  }
+  const view = await loadRoot(e, u, rootId);
   if (resolvePath(view, path)) {
     const [, name] = splitParent(path);
     cubbyFail(409, "exists", `"${name}" already exists`);
@@ -979,37 +1105,63 @@ async function apiUpload(r: Request, e: Env, u: Account) {
   if (body.size > MAX_DRIVE_FILE) {
     cubbyFail(413, "too_large", "This file is too large");
   }
-  const view = await loadRoot(e, u, body.root || "");
+  const rootId = body.root || "";
   const path = cleanItemPath(body.path || "");
-  const existing = resolvePath(view, path);
-  if (existing && existing.kind === "item" && existing.item.kind === "folder") {
-    const [, name] = splitParent(path);
-    cubbyFail(409, "exists", `"${name}" already exists`);
-  }
-  const existingItem =
-    existing && existing.kind === "item" && existing.item.kind === "file"
-      ? existing.item
-      : null;
-  const existingId = existingItem ? existingItem.id : null;
-
   const [parentPath, name] = splitParent(path);
+
   let parentId: string;
   let targetAccount: string;
-  if (existingItem && view.rootId === "shared-with-me") {
-    if (view.roleById.get(existingItem.id) !== "editor") {
-      cubbyFail(403, "forbidden", "This shared file is read-only");
-    }
-    parentId = existingItem.parent;
-    targetAccount = existingItem.account;
-  } else {
-    const dest = await ensureFolderPath(e, u, view, parentPath);
-    if (view.rootId === "shared-with-me") {
-      if (!dest.folderId || view.roleById.get(dest.folderId) !== "editor") {
-        cubbyFail(403, "forbidden", "This shared folder is read-only");
-      }
-    }
+  let existingId: string | null = null;
+
+  if (rootId === "my-drive" || rootId === "pr-artifacts") {
+    const dest = await ensureOwnedFolderPathFast(e, u, rootId, parentPath);
     parentId = dest.folderId;
     targetAccount = dest.ownerAccount;
+    const existing = await findOwnedChild(
+      e,
+      u.id,
+      parentId,
+      name,
+      rootId === "my-drive" && parentId === "",
+    );
+    if (existing) {
+      if (existing.kind === "folder") {
+        cubbyFail(409, "exists", `"${name}" already exists`);
+      }
+      existingId = existing.id;
+    }
+  } else {
+    const view = await loadRoot(e, u, rootId);
+    const existing = resolvePath(view, path);
+    if (
+      existing &&
+      existing.kind === "item" &&
+      existing.item.kind === "folder"
+    ) {
+      cubbyFail(409, "exists", `"${name}" already exists`);
+    }
+    const existingItem =
+      existing && existing.kind === "item" && existing.item.kind === "file"
+        ? existing.item
+        : null;
+    existingId = existingItem ? existingItem.id : null;
+
+    if (existingItem && view.rootId === "shared-with-me") {
+      if (view.roleById.get(existingItem.id) !== "editor") {
+        cubbyFail(403, "forbidden", "This shared file is read-only");
+      }
+      parentId = existingItem.parent;
+      targetAccount = existingItem.account;
+    } else {
+      const dest = await ensureFolderPath(e, u, view, parentPath);
+      if (view.rootId === "shared-with-me") {
+        if (!dest.folderId || view.roleById.get(dest.folderId) !== "editor") {
+          cubbyFail(403, "forbidden", "This shared folder is read-only");
+        }
+      }
+      parentId = dest.folderId;
+      targetAccount = dest.ownerAccount;
+    }
   }
   const now = Date.now();
 
@@ -1022,19 +1174,16 @@ async function apiUpload(r: Request, e: Env, u: Account) {
       size: body.size,
       existingId,
     };
-    await e.DB.batch([
-      sql(e, "DELETE FROM tokens WHERE expires <= ?", now),
-      sql(
-        e,
-        `INSERT INTO tokens(id, kind, account, data, created, expires)
-         VALUES (?, 'cubby_ul', ?, ?, ?, ?)`,
-        await digest(token),
-        u.id,
-        JSON.stringify(meta),
-        now,
-        now + TRANSFER_TTL_MS,
-      ),
-    ]);
+    await sql(
+      e,
+      `INSERT INTO tokens(id, kind, account, data, created, expires)
+       VALUES (?, 'cubby_ul', ?, ?, ?, ?)`,
+      await digest(token),
+      u.id,
+      JSON.stringify(meta),
+      now,
+      now + TRANSFER_TTL_MS,
+    ).run();
     return cubbyJson({
       kind: "single",
       url: `${e.DRIVE_URL}/cubby/transfer/ul/${token}`,
@@ -1063,19 +1212,16 @@ async function apiUpload(r: Request, e: Env, u: Account) {
     existingId,
     partSize: PART_SIZE,
   };
-  await e.DB.batch([
-    sql(e, "DELETE FROM tokens WHERE expires <= ?", now),
-    sql(
-      e,
-      `INSERT INTO tokens(id, kind, account, data, created, expires)
-       VALUES (?, 'cubby_mp', ?, ?, ?, ?)`,
-      await digest(token),
-      u.id,
-      JSON.stringify(meta),
-      now,
-      now + MULTIPART_TTL_MS,
-    ),
-  ]);
+  await sql(
+    e,
+    `INSERT INTO tokens(id, kind, account, data, created, expires)
+     VALUES (?, 'cubby_mp', ?, ?, ?, ?)`,
+    await digest(token),
+    u.id,
+    JSON.stringify(meta),
+    now,
+    now + MULTIPART_TTL_MS,
+  ).run();
 
   const part_urls = Array.from(
     { length: parts },
@@ -1277,11 +1423,6 @@ async function handleTransfer(
         "editor",
       ).catch(() => cubbyFail(403, "forbidden", "Write access was revoked"));
     }
-    const body = await bytes(r, SINGLE_PUT_LIMIT);
-    if (body.length !== meta.size) {
-      cubbyFail(400, "bad_request", "Uploaded size did not match expected size");
-    }
-
     const old = meta.existingId
       ? await sql(
           e,
@@ -1307,8 +1448,26 @@ async function handleTransfer(
       targetAccount === row.account ? "cubby:" + row.account : "shared:" + row.account,
       meta.parentId,
     );
-    item.sha = await digest(body);
-    const saved = await store(e, item, body, old || undefined);
+    const rawLen = r.headers.get("Content-Length");
+    let saved: Item;
+    if (
+      meta.size > 0 &&
+      r.body &&
+      rawLen != null &&
+      /^\d+$/.test(rawLen.trim()) &&
+      Number(rawLen) === meta.size
+    ) {
+      saved = await storeStream(e, item, r.body, meta.size, old || undefined).catch(
+        () => cubbyFail(400, "bad_request", "Uploaded size did not match expected size"),
+      );
+    } else {
+      const body = await bytes(r, SINGLE_PUT_LIMIT);
+      if (body.length !== meta.size) {
+        cubbyFail(400, "bad_request", "Uploaded size did not match expected size");
+      }
+      item.sha = await digest(body);
+      saved = await store(e, item, body, old || undefined);
+    }
     await sql(
       e,
       "DELETE FROM tokens WHERE id = ? AND kind = 'cubby_ul'",

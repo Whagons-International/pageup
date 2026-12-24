@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { unzipSync } from "fflate";
 import { parse as parseHTML, type DefaultTreeAdapterMap } from "parse5";
 import mime from "mime";
@@ -176,6 +177,53 @@ export async function store(
     throw err;
   }
   i.size = obj.size;
+  const published = await publish(e, i, old);
+  if (old)
+    await Promise.all([
+      e.BUCKET.delete(old.blob),
+      e.BUCKET.delete(thumbKey(old.blob)),
+    ]).catch(() => {});
+  return published;
+}
+/**
+ * Streams a known-length request body directly to R2 while computing its
+ * SHA-256 digest in parallel so the Worker never buffers the full file in RAM.
+ */
+export async function storeStream(
+  e: Env,
+  i: Item,
+  body: ReadableStream<Uint8Array>,
+  expectedSize: number,
+  old?: Item,
+) {
+  const [r2Stream, hashStream] = body.tee();
+  const fixed = new FixedLengthStream(expectedSize);
+  const digestStream = new crypto.DigestStream("SHA-256");
+  const pipeR2 = r2Stream.pipeTo(fixed.writable);
+  const pipeHash = hashStream.pipeTo(digestStream);
+  const putPromise = e.BUCKET.put(i.blob, fixed.readable, {
+    httpMetadata: { contentType: i.type },
+  });
+  let obj: R2Object;
+  let hashBuf: ArrayBuffer;
+  try {
+    [obj, , , hashBuf] = await Promise.all([
+      putPromise,
+      pipeR2,
+      pipeHash,
+      digestStream.digest,
+    ]);
+  } catch (err) {
+    await Promise.allSettled([putPromise, pipeR2, pipeHash]);
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(400, "Incomplete upload.");
+  }
+  if (obj.size !== expectedSize) {
+    await e.BUCKET.delete(i.blob).catch(() => {});
+    throw new HttpError(400, "Incomplete upload.");
+  }
+  i.size = obj.size;
+  i.sha = Buffer.from(hashBuf).toString("hex");
   const published = await publish(e, i, old);
   if (old)
     await Promise.all([

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/desarso/pageup/internal/protocol"
-	"github.com/desarso/pageup/internal/sitebundle"
+	"github.com/Whagons-International/whagons-drive/internal/protocol"
+	"github.com/Whagons-International/whagons-drive/internal/sitebundle"
 	"golang.org/x/net/html"
 )
 

@@ -77,8 +77,11 @@ function readCookie(r: Request, e: Env, key: string) {
       ?.slice(prefix.length) || ""
   );
 }
+export function sessionCookie(r: Request, e: Env) {
+  return readCookie(r, e, "pageup");
+}
 export async function session(r: Request, e: Env): Promise<Account> {
-  const id = readCookie(r, e, "pageup");
+  const id = sessionCookie(r, e);
   check(id, 401, "Sign in to view your drive.");
   const account = await sql(
     e,
@@ -196,7 +199,7 @@ export async function auth(
     const options = u
       ? await generateRegistrationOptions({
           rpID,
-          rpName: "Pageup",
+          rpName: "Whagons Drive",
           userID: new TextEncoder().encode(u.id),
           userName: u.email,
           userDisplayName: u.email,

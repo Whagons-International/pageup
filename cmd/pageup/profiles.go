@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/desarso/pageup/internal/client"
+	"github.com/Whagons-International/whagons-drive/internal/client"
 )
 
 type invocation struct {

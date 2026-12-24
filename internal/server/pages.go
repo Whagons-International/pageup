@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/desarso/pageup/internal/api"
+	"github.com/Whagons-International/whagons-drive/internal/api"
 )
 
 const pageMetadataVersion = 1

@@ -1,6 +1,6 @@
-# Pageup Drive
+# Whagons Drive
 
-[Open Pageup Drive](https://drive.whagons.com) to find files, collect projects in folders and manage [published sites](https://drive.whagons.com/#sites). The browser saves uploads privately until you share them. The CLI publishes unlisted links that anyone with the URL can open.
+[Open Whagons Drive](https://drive.whagons.com) to store and sync files, collaborate on documents, organize projects in folders, and manage [published sites](https://drive.whagons.com/#sites). The browser saves uploads privately until you share them with teammates or publish a link. The `pageup` CLI publishes unlisted links that anyone with the URL can open.
 
 The Whagons Cloudflare Worker serves the library and public links on separate origins. It uses a private R2 bucket for bytes and D1 for accounts, the catalog and access controls. The former personal service is offline. Paste an old URL into Drive search to find the imported item and copy its Whagons link.
 
@@ -13,7 +13,7 @@ The Whagons Cloudflare Worker serves the library and public links on separate or
 - Drag items into a folder or select several files and choose **Move**. Renaming changes the display name in the library. Moving and renaming leave published URLs intact.
 - Choose **Sharing & links** to enable or disable a public link. For a shared page or site, choose **Set subdomain** and pick an available address, such as `demo.pageup.whagons.com`. Making an item private turns off both public addresses. Sharing again enables the original UUID link.
 - In **My drive**, select loose files and choose **Organize** to get suggestions from Jev. The first confirmation sends cleaned file and folder labels and media types. The second lets you change or skip destinations before moving anything. Each batch handles up to 30 files. Files already in folders stay put.
-- Choose **Appearance** for light mode, dark mode or the system setting. Pageup remembers your choice in this browser.
+- Choose **Appearance** for light mode, dark mode or the system setting. Whagons Drive remembers your choice in this browser.
 - Trash disables sharing. Restoring keeps the item private. Only empty folders can be trashed. Trash is retained and counts toward storage. CLI file deletion still removes the underlying file.
 
 ## PR artifacts
@@ -128,7 +128,7 @@ pageup-whagons keys revoke KEY_ID            revoke a device
 
 ## Files, pages and links
 
-The browser accepts ordinary files up to 5 GiB and uploads large files in 16 MiB parts. The signed CLI supports up to 100 MiB per file. For an HTML site, pass a directory to the CLI or upload a ZIP through **Multi-page site**. Include `index.html` at the root. Keep CSS and JavaScript inline and use URLs for assets. Sites support up to 100 HTML files totaling 5 MiB uncompressed.
+The browser accepts ordinary files up to 5 GiB and uploads large files in parallel 8 MiB parts. The signed CLI supports up to 100 MiB per file. For an HTML site, pass a directory to the CLI or upload a ZIP through **Multi-page site**. Include `index.html` at the root. Keep CSS and JavaScript inline and use URLs for assets. Sites support up to 100 HTML files totaling 5 MiB uncompressed.
 
 Shared files live at `/f/<uuid>/<name>`. A stale name redirects to the canonical file name. Pageup supports media seeking and forced downloads with `?download`. HTML and SVG stored as ordinary files download as attachments. Shared files permit cross-origin reads. A site with `docs/index.html` serves it at the relative path `docs/`.
 

@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/desarso/pageup/internal/api"
-	"github.com/desarso/pageup/internal/protocol"
-	"github.com/desarso/pageup/internal/sitebundle"
+	"github.com/Whagons-International/whagons-drive/internal/api"
+	"github.com/Whagons-International/whagons-drive/internal/protocol"
+	"github.com/Whagons-International/whagons-drive/internal/sitebundle"
 )
 
 const (

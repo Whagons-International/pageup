@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, Utc};
 use cubby_proto::{EntryKind, TreeEntry, clean_path, join};
+use futures::{StreamExt, TryStreamExt};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -29,6 +30,7 @@ use crate::config::{SyncFolderConfig, sync_state_dir};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(15);
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(750);
+const SYNC_TRANSFER_CONCURRENCY: usize = 4;
 
 /// Abstract backend so the sync engine is unit-testable without a network and works against [`Api`].
 pub trait SyncBackend: Send + Sync {
@@ -597,6 +599,8 @@ pub async fn sync_folder_once<B: SyncBackend>(
     let mut delete_remote_paths: Vec<String> = Vec::new();
     let mut delete_local_paths: Vec<(String, EntryKind)> = Vec::new();
     let mut uploaded_paths: Vec<String> = Vec::new();
+    let mut pending_uploads: Vec<(String, PathBuf, String, Option<TreeEntry>)> = Vec::new();
+    let mut pending_downloads: Vec<(String, PathBuf, TreeEntry)> = Vec::new();
 
     for path in &all_paths {
         if handled.contains(path) {
@@ -632,14 +636,7 @@ pub async fn sync_folder_once<B: SyncBackend>(
                     }
                 } else {
                     let src = rel_to_local(&folder.local_path, path);
-                    let progress = Arc::new(Progress::default());
-                    backend
-                        .upload_file(&src, &folder.root, &remote_full_path(&remote_prefix, path), &progress)
-                        .await?;
-                    state.entries.insert(path.clone(), local_meta_record(&src, None, l.sha256));
-                    uploaded_paths.push(path.clone());
-                    report.uploaded += 1;
-                    remote_mutated = true;
+                    pending_uploads.push((path.clone(), src, l.sha256, None));
                 }
             }
 
@@ -666,17 +663,7 @@ pub async fn sync_folder_once<B: SyncBackend>(
                     );
                     report.mkdir_local += 1;
                 } else {
-                    let progress = Arc::new(Progress::default());
-                    backend
-                        .download_file(&folder.root, &remote_full_path(&remote_prefix, path), &dest, &progress)
-                        .await?;
-                    set_local_mtime(&dest, r.modified);
-                    let sha = match &r.etag {
-                        Some(tag) if is_hex_sha256(tag) => tag.clone(),
-                        _ => sha256_file(&dest).unwrap_or_default(),
-                    };
-                    state.entries.insert(path.clone(), local_meta_record(&dest, Some(&r), sha));
-                    report.downloaded += 1;
+                    pending_downloads.push((path.clone(), dest, r));
                 }
             }
 
@@ -729,30 +716,13 @@ pub async fn sync_folder_once<B: SyncBackend>(
                     (true, false) => {
                         if l.kind == EntryKind::File {
                             let src = rel_to_local(&folder.local_path, path);
-                            let progress = Arc::new(Progress::default());
-                            backend
-                                .upload_file(&src, &folder.root, &remote_full_path(&remote_prefix, path), &progress)
-                                .await?;
-                            state.entries.insert(path.clone(), local_meta_record(&src, Some(&r), l.sha256));
-                            uploaded_paths.push(path.clone());
-                            report.uploaded += 1;
-                            remote_mutated = true;
+                            pending_uploads.push((path.clone(), src, l.sha256, Some(r)));
                         }
                     }
                     (false, true) => {
                         if r.kind == EntryKind::File {
                             let dest = rel_to_local(&folder.local_path, path);
-                            let progress = Arc::new(Progress::default());
-                            backend
-                                .download_file(&folder.root, &remote_full_path(&remote_prefix, path), &dest, &progress)
-                                .await?;
-                            set_local_mtime(&dest, r.modified);
-                            let sha = match &r.etag {
-                                Some(tag) if is_hex_sha256(tag) => tag.clone(),
-                                _ => sha256_file(&dest).unwrap_or_default(),
-                            };
-                            state.entries.insert(path.clone(), local_meta_record(&dest, Some(&r), sha));
-                            report.downloaded += 1;
+                            pending_downloads.push((path.clone(), dest, r));
                         }
                     }
                     (true, true) => {
@@ -787,17 +757,7 @@ pub async fn sync_folder_once<B: SyncBackend>(
                 if remote_changed(&b, &r) && r.kind == EntryKind::File {
                     // Remote was edited after our last sync: keep remote edit instead of deleting it!
                     let dest = rel_to_local(&folder.local_path, path);
-                    let progress = Arc::new(Progress::default());
-                    backend
-                        .download_file(&folder.root, &remote_full_path(&remote_prefix, path), &dest, &progress)
-                        .await?;
-                    set_local_mtime(&dest, r.modified);
-                    let sha = match &r.etag {
-                        Some(tag) if is_hex_sha256(tag) => tag.clone(),
-                        _ => sha256_file(&dest).unwrap_or_default(),
-                    };
-                    state.entries.insert(path.clone(), local_meta_record(&dest, Some(&r), sha));
-                    report.downloaded += 1;
+                    pending_downloads.push((path.clone(), dest, r));
                 } else {
                     delete_remote_paths.push(path.clone());
                 }
@@ -808,14 +768,7 @@ pub async fn sync_folder_once<B: SyncBackend>(
                 if local_changed(&b, &l) && l.kind == EntryKind::File {
                     // Local was edited after our last sync: preserve local work by re-uploading!
                     let src = rel_to_local(&folder.local_path, path);
-                    let progress = Arc::new(Progress::default());
-                    backend
-                        .upload_file(&src, &folder.root, &remote_full_path(&remote_prefix, path), &progress)
-                        .await?;
-                    state.entries.insert(path.clone(), local_meta_record(&src, None, l.sha256));
-                    uploaded_paths.push(path.clone());
-                    report.uploaded += 1;
-                    remote_mutated = true;
+                    pending_uploads.push((path.clone(), src, l.sha256, None));
                 } else {
                     delete_local_paths.push((path.clone(), l.kind));
                 }
@@ -827,6 +780,57 @@ pub async fn sync_folder_once<B: SyncBackend>(
             }
 
             (None, None, None) => {}
+        }
+    }
+
+    // 2b. Execute queued uploads concurrently (all parent folders already exist).
+    if !pending_uploads.is_empty() {
+        let done_uploads: Vec<(String, PathBuf, String, Option<TreeEntry>)> =
+            futures::stream::iter(pending_uploads)
+                .map(|(path, src, sha, remote_meta)| {
+                    let remote_path = remote_full_path(&remote_prefix, &path);
+                    let root = folder.root.clone();
+                    async move {
+                        let progress = Arc::new(Progress::default());
+                        backend.upload_file(&src, &root, &remote_path, &progress).await?;
+                        Ok::<_, ApiError>((path, src, sha, remote_meta))
+                    }
+                })
+                .buffer_unordered(SYNC_TRANSFER_CONCURRENCY)
+                .try_collect()
+                .await?;
+        for (path, src, sha, remote_meta) in done_uploads {
+            state.entries.insert(path.clone(), local_meta_record(&src, remote_meta.as_ref(), sha));
+            uploaded_paths.push(path);
+            report.uploaded += 1;
+            remote_mutated = true;
+        }
+    }
+
+    // 2c. Execute queued downloads concurrently.
+    if !pending_downloads.is_empty() {
+        let done_downloads: Vec<(String, PathBuf, TreeEntry)> =
+            futures::stream::iter(pending_downloads)
+                .map(|(path, dest, r)| {
+                    let remote_path = remote_full_path(&remote_prefix, &path);
+                    let root = folder.root.clone();
+                    async move {
+                        let progress = Arc::new(Progress::default());
+                        backend.download_file(&root, &remote_path, &dest, &progress).await?;
+                        Ok::<_, ApiError>((path, dest, r))
+                    }
+                })
+                .buffer_unordered(SYNC_TRANSFER_CONCURRENCY)
+                .try_collect()
+                .await?;
+        for (path, dest, r) in done_downloads {
+            set_local_mtime(&dest, r.modified);
+            let sha = match &r.etag {
+                Some(tag) if is_hex_sha256(tag) => tag.clone(),
+                _ => sha256_file(&dest).unwrap_or_default(),
+            };
+            state.entries.insert(path, local_meta_record(&dest, Some(&r), sha));
+            report.downloaded += 1;
         }
     }
 

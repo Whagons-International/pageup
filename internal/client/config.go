@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/desarso/pageup/internal/protocol"
+	"github.com/Whagons-International/whagons-drive/internal/protocol"
 )
 
 const DefaultEndpoint = WhagonsEndpoint

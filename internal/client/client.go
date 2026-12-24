@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/desarso/pageup/internal/api"
-	"github.com/desarso/pageup/internal/protocol"
-	"github.com/desarso/pageup/internal/sitebundle"
+	"github.com/Whagons-International/whagons-drive/internal/api"
+	"github.com/Whagons-International/whagons-drive/internal/protocol"
+	"github.com/Whagons-International/whagons-drive/internal/sitebundle"
 )
 
 type Client struct {
@@ -48,11 +48,13 @@ func New(config Config, version string) (*Client, error) {
 	// its device public keys. Never send requests to the retired hostname.
 	endpoint, _ := url.Parse(ActiveEndpoint(config.Endpoint))
 	privateKey, _ := config.Private()
+	transferTransport := http.DefaultTransport.(*http.Transport).Clone()
+	transferTransport.ExpectContinueTimeout = 250 * time.Millisecond
 	return &Client{
 		endpoint:       endpoint,
 		privateKey:     privateKey,
 		httpClient:     &http.Client{Timeout: 45 * time.Second, CheckRedirect: sameOriginRedirect},
-		transferClient: &http.Client{CheckRedirect: sameOriginRedirect},
+		transferClient: &http.Client{Transport: transferTransport, CheckRedirect: sameOriginRedirect},
 		now:            time.Now,
 		userAgent:      "pageup/" + version,
 	}, nil
@@ -282,9 +284,11 @@ func (client *Client) doSignedStream(ctx context.Context, method, path string, c
 			return io.NopCloser(content), nil
 		}
 		request.ContentLength = size
-		// Wait briefly for the server to accept the signature before sending
-		// a large body it would reject.
-		request.Header.Set("Expect", "100-continue")
+		if size >= 4<<20 {
+			// Wait briefly for the server to accept the signature before sending
+			// a large body it would reject.
+			request.Header.Set("Expect", "100-continue")
+		}
 	}
 	bodyHash := hex.EncodeToString(hash.Sum(nil))
 	request.Header.Set("Content-Type", "application/octet-stream")

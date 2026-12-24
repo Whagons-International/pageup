@@ -171,7 +171,7 @@ async function api(path, body) {
   if (res.status === 204) return;
   const value = await res
     .json()
-    .catch(() => ({ error: "Could not reach Pageup." }));
+    .catch(() => ({ error: "Could not reach Whagons Drive." }));
   if (!res.ok || value.error)
     throw new Error(value.error || "Request failed. Please try again.");
   return value;
@@ -180,7 +180,7 @@ function signedOut() {
   loading++;
   data = null;
   search.value = "";
-  document.title = "Pageup";
+  document.title = "Whagons Drive";
   $("#account").removeAttribute("title");
   items.clear();
   grouped.clear();
@@ -271,7 +271,7 @@ function cubbyLoginDialog(params) {
 function deviceDialog(code = "") {
   dialog(
     "Connect a device",
-    '<p>Enter the code from your Pageup CLI. Only connect a device you recognize.</p><label for="device">Device code</label><input class="field" name="code" id="device" required placeholder="XXXX-XXXX" maxlength="12" value="' +
+    '<p>Enter the code from your CLI. Only connect a device you recognize.</p><label for="device">Device code</label><input class="field" name="code" id="device" required placeholder="XXXX-XXXX" maxlength="12" value="' +
       esc(code) +
       '">',
     "Continue",
@@ -422,7 +422,7 @@ function render() {
     files.length;
   const docs = showLatest ? files.slice().sort(byDate).slice(0, 12) : rootFiles;
   const title = q ? "Search results" : current()?.name || nav[view][1];
-  document.title = title + " · Pageup";
+  document.title = title + " · Whagons Drive";
   $("#views").innerHTML = Object.entries(nav)
     .map(
       ([id, [g, t]]) =>
@@ -524,7 +524,7 @@ function empty(q, dirs) {
     ? [
         "folder-search",
         "No matches",
-        "Try a different name, extension or Pageup URL.",
+        "Try a different name, extension or link.",
       ]
     : {
         starred: [
@@ -799,7 +799,40 @@ function more(el, i) {
   );
 }
 let saveDialog;
+function stopModalMedia() {
+  for (const mediaEl of modal.querySelectorAll("video, audio")) {
+    mediaEl.pause();
+    mediaEl.removeAttribute("src");
+    mediaEl.load();
+  }
+}
+function clearModal() {
+  stopModalMedia();
+  modal.replaceChildren();
+  saveDialog = null;
+  dialogID = "";
+}
+function closeModal() {
+  clearModal();
+  if (modal.open) modal.close();
+}
+modal.addEventListener("cancel", clearModal);
+modal.addEventListener("close", clearModal);
+modal.addEventListener("click", (e) => {
+  if (!modal.open || !modal.classList.contains("preview") || e.target !== modal)
+    return;
+  const r = modal.getBoundingClientRect();
+  if (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  ) {
+    closeModal();
+  }
+});
 function dialog(title, body, submit, save, id = "", wide = false) {
+  stopModalMedia();
   dialogID = id;
   saveDialog = save;
   modal.className = wide ? "preview" : "";
@@ -989,7 +1022,7 @@ function sharing(i, alias = false) {
     : "";
   const custom =
     form && i.shared
-      ? `<label for="alias">Subdomain</label><div class="line">${aliasControl}</div><small>Anyone can visit this address. Your original Pageup link will still work.${i.alias ? " Choose no subdomain to remove it." : ""}</small>`
+      ? `<label for="alias">Subdomain</label><div class="line">${aliasControl}</div><small>Anyone can visit this address. Your original link will still work.${i.alias ? " Choose no subdomain to remove it." : ""}</small>`
       : "";
   const publicBlock = isFolder
     ? ""
@@ -1251,63 +1284,144 @@ function captureVideoThumb(file) {
     video.src = url;
   });
 }
-async function uploadVideoThumb(itemId, file) {
-  const blob = await captureVideoThumb(file);
-  if (!blob || blob.type !== "image/webp" || blob.size > 256 * 1024) return;
-  await fetch("/api/thumb/" + encodeURIComponent(itemId), {
-    method: "POST",
-    headers: { "Content-Type": "image/webp", "X-Pageup-Drive": "1" },
-    body: blob,
-  }).catch(() => {});
+const UPLOAD_CONCURRENCY = 6;
+function createPool(limit) {
+  let active = 0;
+  const queue = [];
+  return async function run(fn) {
+    if (active >= limit) {
+      await new Promise((resolve) => queue.push(resolve));
+    }
+    active++;
+    try {
+      return await fn();
+    } finally {
+      active--;
+      const next = queue.shift();
+      if (next) next();
+    }
+  };
 }
-async function transfer(file, kind, parent, notify) {
+function formatEta(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 1) return "";
+  const s = Math.ceil(seconds);
+  if (s < 60) return s + "s left";
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return m < 60 ? `${m}m ${rem}s left` : `${Math.floor(m / 60)}h ${m % 60}m left`;
+}
+function uploadVideoThumbBackground(itemId, thumbPromise) {
+  if (!itemId || !thumbPromise) return;
+  thumbPromise
+    .then((blob) => {
+      if (!blob || blob.type !== "image/webp" || blob.size > 256 * 1024) return;
+      return fetch("/api/thumb/" + encodeURIComponent(itemId), {
+        method: "POST",
+        headers: { "Content-Type": "image/webp", "X-Pageup-Drive": "1" },
+        body: blob,
+      });
+    })
+    .catch(() => {});
+}
+async function transfer(file, kind, parent, notify, pool) {
+  const thumbPromise = kind === "file" ? captureVideoThumb(file) : null;
   if (kind !== "file" || !data.partBytes || file.size <= data.partBytes) {
-    const res = await streamUpload(
-      file,
-      "/api/upload?" + new URLSearchParams({ name: file.name, kind, parent }),
-      notify,
+    const res = await pool(() =>
+      streamUpload(
+        file,
+        "/api/upload?" + new URLSearchParams({ name: file.name, kind, parent }),
+        notify,
+      ),
     );
+    notify(file.size);
     if (kind === "file" && res?.id)
-      await uploadVideoThumb("f-" + res.id, file);
+      uploadVideoThumbBackground("f-" + res.id, thumbPromise);
     return res;
   }
-  const partSize = data.partBytes;
-  const { id, itemId } = await api("/api/parts/start", {
-    name: file.name,
-    parent,
-    size: file.size,
-  });
-  const parts = [];
-  try {
-    for (let start = 0; start < file.size; start += partSize) {
-      const chunk = file.slice(start, start + partSize);
-      const path =
-        "/api/parts/put?" + new URLSearchParams({ id, part: parts.length + 1 });
-      for (let attempt = 0; ; attempt++) {
-        try {
-          parts.push(await streamUpload(chunk, path, (n) => notify(start + n)));
-          break;
-        } catch (err) {
-          if (attempt >= 2) throw err;
-          await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
-        }
+  const { id, itemId, partBytes: serverPartBytes } = await api(
+    "/api/parts/start",
+    {
+      name: file.name,
+      parent,
+      size: file.size,
+    },
+  );
+  const partSize = serverPartBytes || data.partBytes;
+  const partCount = Math.ceil(file.size / partSize);
+  const parts = new Array(partCount);
+  const partLoaded = new Float64Array(partCount);
+  const activeXhrs = new Set();
+  let aborted = false;
+  let nextPart = 0;
+  const report = () => {
+    let sum = 0;
+    for (let i = 0; i < partCount; i++) sum += partLoaded[i];
+    notify(Math.min(file.size, sum));
+  };
+  const uploadPart = async (index) => {
+    const start = index * partSize;
+    const chunk = file.slice(start, Math.min(file.size, start + partSize));
+    const path =
+      "/api/parts/put?" + new URLSearchParams({ id, part: index + 1 });
+    for (let attempt = 0; ; attempt++) {
+      if (aborted) throw new Error("Upload aborted.");
+      try {
+        parts[index] = await pool(() => {
+          if (aborted) throw new Error("Upload aborted.");
+          return streamUpload(
+            chunk,
+            path,
+            (loaded) => {
+              partLoaded[index] = loaded;
+              report();
+            },
+            activeXhrs,
+          );
+        });
+        partLoaded[index] = chunk.size;
+        report();
+        return;
+      } catch (err) {
+        partLoaded[index] = 0;
+        report();
+        if (aborted || attempt >= 2) throw err;
+        await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
       }
     }
+  };
+  try {
+    const workers = Array.from(
+      { length: Math.min(partCount, UPLOAD_CONCURRENCY) },
+      async () => {
+        while (!aborted) {
+          const index = nextPart++;
+          if (index >= partCount) return;
+          await uploadPart(index);
+        }
+      },
+    );
+    await Promise.all(workers);
     await api("/api/parts/finish?id=" + id, { parts });
-    if (itemId) await uploadVideoThumb(itemId, file);
+    notify(file.size);
+    if (itemId) uploadVideoThumbBackground(itemId, thumbPromise);
   } catch (err) {
+    aborted = true;
+    for (const xhr of activeXhrs) xhr.abort();
     await api("/api/parts/abort?id=" + id, {}).catch(() => {});
     throw err;
   }
 }
-function streamUpload(file, path, notify) {
+function streamUpload(file, path, notify, activeXhrs = null) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    if (activeXhrs) activeXhrs.add(xhr);
+    const done = () => activeXhrs?.delete(xhr);
     xhr.open("POST", path);
     xhr.setRequestHeader("X-Pageup-Drive", "1");
     xhr.upload.onprogress = (e) => notify(e.loaded);
     xhr.responseType = "json";
-    xhr.onload = () =>
+    xhr.onload = () => {
+      done();
       xhr.status >= 200 && xhr.status < 300
         ? resolve(xhr.response)
         : reject(
@@ -1315,7 +1429,15 @@ function streamUpload(file, path, notify) {
               xhr.response?.error || "Upload failed (" + xhr.status + ").",
             ),
           );
-    xhr.onerror = () => reject(new Error("Connection lost."));
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new Error("Connection lost."));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(new Error("Upload aborted."));
+    };
     xhr.send(file);
   });
 }
@@ -1340,31 +1462,87 @@ async function send(
       if (dirs.length)
         destinations = await api("/api/folders", { parent, paths: dirs });
     }
-    for (const [n, file] of files.entries()) {
-      const destination = destinations?.[paths.get(file) || ""] ?? parent;
-      const kind = mode || (/\.html?$/i.test(file.name) ? "html" : "file");
-      progress.innerHTML = `<b>Uploading ${n + 1} of ${files.length}</b><span class="cut">${esc(file.name)}</span><progress value="0" max="${file.size || 1}"></progress><small>Private · ${esc(locationName(parent))}</small>`;
-      try {
-        if (
-          kind !== "site" &&
-          file.size > (kind === "html" ? data.maxPage : data.maxFile)
-        )
-          throw new Error(
-            "Above the " +
-              size(kind === "html" ? data.maxPage : data.maxFile) +
-              " upload limit.",
-          );
-        await transfer(
-          file,
-          kind,
-          destination,
-          (v) => (progress.querySelector("progress").value = v),
-        );
-      } catch (err) {
-        failedUploads.push(file);
-        failures.push(file.name + " · " + err.message);
-      }
-    }
+    const totalBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
+    const fileLoaded = new Float64Array(files.length);
+    const startedAt = performance.now();
+    let completedCount = 0;
+    let currentLabel = files[0].name;
+    let lastDraw = 0;
+    progress.innerHTML = `<b class="upload-head"></b><span class="cut upload-name"></span><progress value="0" max="${totalBytes || files.length}"></progress><small class="upload-meta"></small>`;
+    const headEl = progress.querySelector(".upload-head");
+    const nameEl = progress.querySelector(".upload-name");
+    const barEl = progress.querySelector("progress");
+    const metaEl = progress.querySelector(".upload-meta");
+    const destLabel = locationName(parent);
+    const drawProgress = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastDraw < 100) return;
+      lastDraw = now;
+      let loaded = 0;
+      for (let i = 0; i < fileLoaded.length; i++) loaded += fileLoaded[i];
+      const elapsed = Math.max(0.05, (now - startedAt) / 1000);
+      const speed = loaded / elapsed;
+      const pct = totalBytes > 0 ? Math.min(100, Math.round((loaded / totalBytes) * 100)) : 0;
+      const eta = speed > 0 && totalBytes > loaded ? formatEta((totalBytes - loaded) / speed) : "";
+      headEl.textContent =
+        files.length === 1
+          ? `Uploading${totalBytes ? ` · ${pct}%` : ""}`
+          : `Uploading ${Math.min(completedCount + 1, files.length)} of ${files.length}${totalBytes ? ` · ${pct}%` : ""}`;
+      nameEl.textContent = currentLabel;
+      barEl.value = totalBytes > 0 ? loaded : completedCount;
+      const stats = [
+        speed > 1024 ? size(speed) + "/s" : "",
+        eta,
+        "Private · " + destLabel,
+      ].filter(Boolean);
+      metaEl.textContent = stats.join(" · ");
+    };
+    drawProgress(true);
+    const pool = createPool(UPLOAD_CONCURRENCY);
+    let nextFile = 0;
+    const fileWorkers = Array.from(
+      { length: Math.min(files.length, UPLOAD_CONCURRENCY) },
+      async () => {
+        while (true) {
+          const n = nextFile++;
+          if (n >= files.length) return;
+          const file = files[n];
+          currentLabel = file.name;
+          drawProgress(true);
+          const destination = destinations?.[paths.get(file) || ""] ?? parent;
+          const kind = mode || (/\.html?$/i.test(file.name) ? "html" : "file");
+          try {
+            if (
+              kind !== "site" &&
+              file.size > (kind === "html" ? data.maxPage : data.maxFile)
+            )
+              throw new Error(
+                "Above the " +
+                  size(kind === "html" ? data.maxPage : data.maxFile) +
+                  " upload limit.",
+              );
+            await transfer(
+              file,
+              kind,
+              destination,
+              (v) => {
+                fileLoaded[n] = v;
+                drawProgress();
+              },
+              pool,
+            );
+            fileLoaded[n] = file.size || 0;
+          } catch (err) {
+            failedUploads.push(file);
+            failures.push(file.name + " · " + err.message);
+          } finally {
+            completedCount++;
+            drawProgress(true);
+          }
+        }
+      },
+    );
+    await Promise.all(fileWorkers);
     progress.hidden = true;
     if (files.length > failures.length) {
       location.hash = parent || "home";
@@ -1409,7 +1587,7 @@ async function action(a, el) {
     return;
   }
   if (a === "close") {
-    modal.close();
+    closeModal();
     return;
   }
   if (a === "theme") {

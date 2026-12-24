@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	pageclient "github.com/desarso/pageup/internal/client"
+	pageclient "github.com/Whagons-International/whagons-drive/internal/client"
 )
 
 func TestIndexRejectsCorruptBlob(t *testing.T) {
