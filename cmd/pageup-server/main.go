@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	pageupserver "github.com/desarso/pageup/internal/server"
+	pageupserver "github.com/Whagons-International/whagons-drive/internal/server"
 )
 
 var version = "dev"

@@ -1,8 +1,8 @@
-# Pageup Drive operations
+# Whagons Drive operations
 
 ## Production
 
-One Cloudflare Worker named `pageup` runs the Whagons service. Its checked-in configuration lives in [wrangler.jsonc](../worker/wrangler.jsonc). The dashboard origin is `https://drive.whagons.com`. The public origin is `https://pageup.whagons.com`. The public home page opens the dashboard. Unlisted HTML runs on the public origin or on a provisioned site hostname. Private previews restrict scripts and remote requests. The dashboard cookie is host-only.
+One Cloudflare Worker (currently deployed under the legacy Worker name `pageup` for zero-downtime custom domain continuity) runs Whagons Drive. Its checked-in configuration lives in [wrangler.jsonc](../worker/wrangler.jsonc). The dashboard origin is `https://drive.whagons.com`. The public origin is `https://pageup.whagons.com`. The public home page opens the dashboard. Unlisted HTML runs on the public origin or on a provisioned site hostname. Private previews restrict scripts and remote requests. The dashboard cookie is host-only.
 
 | Binding | Resource | Contents |
 | --- | --- | --- |

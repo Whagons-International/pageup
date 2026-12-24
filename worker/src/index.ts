@@ -65,7 +65,7 @@ function failure(err: unknown) {
     if (message.includes(match)) return json({ error: text }, 409);
   // Do not log names, object keys, authorization data or signed request paths.
   console.error(
-    "Pageup operation failed",
+    "Whagons Drive operation failed",
     err instanceof Error ? err.name : "unknown",
   );
   return json(

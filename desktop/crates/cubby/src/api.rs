@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use cubby_proto::*;
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -181,7 +181,7 @@ impl Api {
         if self.base.is_empty() {
             return Err(ApiError::new(
                 ErrorKind::Other,
-                "Cubby isn't set up yet: the server address is missing.",
+                "Whagons Drive isn't set up yet: the server address is missing.",
             ));
         }
         let mut retried = false;
@@ -350,19 +350,27 @@ impl Api {
                 Ok(())
             }
             UploadPlan::Multipart { upload_id, part_size, part_urls } => {
-                let result: Result<Vec<CompletedPart>> = async {
-                    let mut parts = Vec::new();
-                    for (i, url) in part_urls.iter().enumerate() {
+                const PART_CONCURRENCY: usize = 6;
+                let part_tasks: Vec<(usize, String, u64, u64)> = part_urls
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, url)| {
                         let start = i as u64 * part_size;
                         let len = part_size.min(size - start);
-                        let etag = self.put_range(url, src, start, len, progress).await?;
-                        parts.push(CompletedPart { number: i as u16 + 1, etag });
-                    }
-                    Ok(parts)
-                }
-                .await;
+                        (i, url, start, len)
+                    })
+                    .collect();
+                let result: Result<Vec<CompletedPart>> = futures::stream::iter(part_tasks)
+                    .map(|(i, url, start, len)| async move {
+                        let etag = self.put_range(&url, src, start, len, progress).await?;
+                        Ok(CompletedPart { number: i as u16 + 1, etag })
+                    })
+                    .buffer_unordered(PART_CONCURRENCY)
+                    .try_collect()
+                    .await;
                 match result {
-                    Ok(parts) => {
+                    Ok(mut parts) => {
+                        parts.sort_by_key(|p| p.number);
                         let req = CompleteUploadRequest {
                             root: root.into(),
                             path: path.into(),

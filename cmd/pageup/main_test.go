@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/desarso/pageup/internal/api"
-	"github.com/desarso/pageup/internal/sitebundle"
+	"github.com/Whagons-International/whagons-drive/internal/api"
+	"github.com/Whagons-International/whagons-drive/internal/sitebundle"
 )
 
 func TestDeviceAuthInstructionsPreferShortCode(t *testing.T) {

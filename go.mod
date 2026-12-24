@@ -1,4 +1,4 @@
-module github.com/desarso/pageup
+module github.com/Whagons-International/whagons-drive
 
 go 1.26.0
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/desarso/pageup/internal/client"
+	"github.com/Whagons-International/whagons-drive/internal/client"
 )
 
 func TestPublishingProfiles(t *testing.T) {

@@ -164,27 +164,33 @@ test("Pageup Worker", async (t) => {
     },
   );
   await t.test(
-    "multipart upload assembles the same bytes across a range boundary",
+    "multipart upload assembles the same bytes across a range boundary with parallel parts",
     async () => {
-      const large = randomBytes((16 << 20) + 423);
-      const { id } = await (
+      const partSize = 8 << 20;
+      const large = randomBytes(partSize * 2 + 423);
+      const started = await (
         await request(
           drive + "/api/parts/start",
           { name: "video.mp4", size: large.length },
           alice,
         )
       ).json();
+      const { id } = started;
+      assert.equal(started.partBytes, partSize);
       const put = drive + "/api/parts/put?id=" + id + "&part=";
       assert.equal((await request(put + 1, "x", bob)).status, 404);
-      const parts = [];
-      for (const [n, b] of [
-        large.subarray(0, 16 << 20),
-        large.subarray(16 << 20),
-      ].entries()) {
-        const res = await request(put + (n + 1), b, alice);
-        assert.equal(res.status, 200);
-        parts.push(await res.json());
-      }
+      const chunks = [
+        large.subarray(0, partSize),
+        large.subarray(partSize, partSize * 2),
+        large.subarray(partSize * 2),
+      ];
+      const parts = await Promise.all(
+        chunks.map(async (b, n) => {
+          const res = await request(put + (n + 1), b, alice);
+          assert.equal(res.status, 200);
+          return res.json();
+        }),
+      );
       const finish = await request(
         drive + "/api/parts/finish?id=" + id,
         { parts },
@@ -193,11 +199,11 @@ test("Pageup Worker", async (t) => {
       assert.equal(finish.status, 204);
       const i = (await list(alice)).find((i) => i.name === "video.mp4");
       const res = await request(drive + "/content/" + i.id, null, alice, {
-        Range: "bytes=" + ((16 << 20) - 100) + "-",
+        Range: "bytes=" + (partSize * 2 - 100) + "-",
       });
       assert.deepEqual(
         Buffer.from(await res.arrayBuffer()),
-        large.subarray((16 << 20) - 100),
+        large.subarray(partSize * 2 - 100),
       );
     },
   );
@@ -516,7 +522,7 @@ test("Pageup Worker", async (t) => {
           }),
       );
       assert.equal(loginPage.status, 200);
-      assert.match(await loginPage.text(), /Pageup Drive/);
+      assert.match(await loginPage.text(), /Whagons Drive/);
 
       // Unauthenticated approve is rejected; signed-in approve issues one-time handoff code.
       assert.equal(

@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/desarso/pageup/internal/api"
-	pageclient "github.com/desarso/pageup/internal/client"
-	"github.com/desarso/pageup/internal/protocol"
+	"github.com/Whagons-International/whagons-drive/internal/api"
+	pageclient "github.com/Whagons-International/whagons-drive/internal/client"
+	"github.com/Whagons-International/whagons-drive/internal/protocol"
 )
 
 var noRedirectClient = &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}

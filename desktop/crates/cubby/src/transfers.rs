@@ -5,8 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use cubby_proto::{EntryKind, join};
+use futures::{StreamExt, TryStreamExt};
 
 use crate::api::{Api, ApiError, ErrorKind, Progress, Result};
+
+const FILE_CONCURRENCY: usize = 4;
 
 /// Uploads a local file or folder (recursively) to `root:dest`. Returns the number of files uploaded.
 pub async fn upload(api: Arc<Api>, local: PathBuf, root: String, dest: String, progress: Arc<Progress>) -> Result<usize> {
@@ -29,10 +32,19 @@ pub async fn upload(api: Arc<Api>, local: PathBuf, root: String, dest: String, p
     for rel in &dirs {
         mkdir_ok(&api, &root, &join(&dest, rel)).await?;
     }
-    for (path, rel, _) in &files {
-        api.upload_file(path, &root, &join(&dest, rel), &progress).await?;
-    }
-    Ok(files.len())
+    let count = files.len();
+    futures::stream::iter(files)
+        .map(|(path, rel, _)| {
+            let api = api.clone();
+            let root = root.clone();
+            let remote = join(&dest, &rel);
+            let progress = progress.clone();
+            async move { api.upload_file(&path, &root, &remote, &progress).await }
+        })
+        .buffer_unordered(FILE_CONCURRENCY)
+        .try_collect::<Vec<()>>()
+        .await?;
+    Ok(count)
 }
 
 async fn mkdir_ok(api: &Api, root: &str, path: &str) -> Result<()> {
@@ -115,10 +127,20 @@ pub async fn download(
         let p = local_join(&dest, d);
         tokio::fs::create_dir_all(&p).await.map_err(|e| io_err(e, &p))?;
     }
-    for (rel, _) in &files {
-        api.download_file(&root, &join(&path, rel), &local_join(&dest, rel), &progress).await?;
-    }
-    Ok(files.len())
+    let count = files.len();
+    futures::stream::iter(files)
+        .map(|(rel, _)| {
+            let api = api.clone();
+            let root = root.clone();
+            let remote = join(&path, &rel);
+            let local_dest = local_join(&dest, &rel);
+            let progress = progress.clone();
+            async move { api.download_file(&root, &remote, &local_dest, &progress).await }
+        })
+        .buffer_unordered(FILE_CONCURRENCY)
+        .try_collect::<Vec<()>>()
+        .await?;
+    Ok(count)
 }
 
 fn local_join(base: &Path, rel: &str) -> PathBuf {
